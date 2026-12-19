@@ -7,3 +7,6 @@ dist/
 !.env.example
 *.log
 .DS_Store
+
+# Chiave di firma Android: MAI nel repository pubblico
+.chiavi/
