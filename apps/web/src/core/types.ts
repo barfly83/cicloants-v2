@@ -8,6 +8,44 @@ export interface TrackPoint extends LatLng {
   speedMs?: number | null;
   heading?: number | null;
   accuracyM?: number | null;
+  /** true se il punto apre un nuovo tratto (dopo una pausa o una ripresa dopo crash). */
+  segmentStart?: boolean;
+}
+
+/** Valutazione del percorso data dal ciclista a fine uscita (moltiplica il feromone depositato). */
+export type RideQuality = 0.5 | 1 | 1.5;
+
+export type RideStatus =
+  | 'review'    // appena conclusa: il ciclista deve decidere cosa farne
+  | 'pending'   // da depositare: in coda di invio (rete assente o errore)
+  | 'deposited' // feromoni depositati
+  | 'private'   // tenuta solo sul telefono, nessun feromone
+  | 'too_short';// dopo il taglio privacy non resta nulla da depositare
+
+/** Uscita registrata: resta SOLO sul dispositivo (IndexedDB). */
+export interface RideRecord {
+  id: string;
+  startedAt: number;
+  endedAt: number;
+  points: TrackPoint[];
+  distanceM: number;
+  movingTimeSec: number;
+  status: RideStatus;
+  quality: RideQuality;
+  source: 'gps' | 'gpx';
+  /** Celle ancora da inviare (coda resiliente: si svuota a blocchi). */
+  pendingCells?: string[];
+  depositedCells?: number;
+  /** Celle in cui questa uscita è stata la prima in assoluto (dato dal server). */
+  pioneerCells?: number;
+  label?: string;
+}
+
+/** Registrazione in corso, salvata di continuo per sopravvivere a crash e chiusure del browser. */
+export interface ActiveRide {
+  startedAt: number;
+  points: TrackPoint[];
+  paused: boolean;
 }
 
 export type PoiCategory =
@@ -63,7 +101,7 @@ export interface RouteStep {
 export interface PlannedRoute {
   id: string;
   label: string;
-  source: 'brouter' | 'osrm' | 'demo';
+  source: 'brouter' | 'osrm';
   coordinates: LatLng[];
   distanceM: number;
   durationSec: number;

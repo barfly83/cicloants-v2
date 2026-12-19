@@ -4,6 +4,10 @@ compatibility_date = "2024-11-01"
 
 [vars]
 ALLOWED_ORIGIN = "*"
+# ⚠️ EVAPORAZIONE FEROMONI SPENTA: in fase di costruzione mappa vogliamo accumulare tracce ovunque.
+# PRIMA DELLA PRODUZIONE impostare "0.001" (dimezzamento ~29 giorni) E riaccendere
+# EVAPORATION_ENABLED in apps/web/src/core/pheromones.ts. Vedi docs/teoria.md § Evaporazione.
+EVAPORATION_PER_HOUR = "0"
 
 [[d1_databases]]
 binding = "DB"

@@ -1,50 +1,97 @@
 import { angleDeltaDeg, bearingDeg, haversineM } from '../core/geo';
-import { rankRoutes } from '../core/pheromones';
-import type {
-  GeocodeResult,
-  LatLng,
-  PheromoneCell,
-  PlannedRoute,
-  RouteStep,
-} from '../core/types';
+import type { GeocodeResult, LatLng, PlannedRoute, RouteStep } from '../core/types';
 
 const BROUTER_BASE = 'https://brouter.de/brouter';
 const PHOTON_BASE = 'https://photon.komoot.io/api/';
 
-/** Ricerca indirizzi tramite Photon (OpenStreetMap, nessuna chiave API). */
+const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org/search';
+
+/**
+ * Ricerca indirizzi: Photon (OSM, nessuna chiave) con riserva Nominatim.
+ * Photon accetta solo lang = default|de|en|fr: "default" restituisce i nomi locali (italiani in Italia).
+ */
 export async function searchPlace(query: string, bias?: LatLng): Promise<GeocodeResult[]> {
   const q = query.trim();
   if (q.length < 3) return [];
 
-  const params = new URLSearchParams({ q, limit: '5', lang: 'it' });
+  try {
+    const results = await searchPhoton(q, bias);
+    if (results.length > 0) return results;
+  } catch {
+    // Photon non raggiungibile: si prova Nominatim
+  }
+  return searchNominatim(q, bias);
+}
+
+async function searchPhoton(q: string, bias?: LatLng): Promise<GeocodeResult[]> {
+  const params = new URLSearchParams({ q, limit: '8', lang: 'default' });
   if (bias) {
     params.set('lat', bias.lat.toFixed(4));
     params.set('lon', bias.lng.toFixed(4));
   }
 
   const res = await fetch(`${PHOTON_BASE}?${params.toString()}`);
-  if (!res.ok) throw new Error(`Geocoding non disponibile (${res.status})`);
+  if (!res.ok) throw new Error(`Photon ${res.status}`);
 
   const json = (await res.json()) as {
     features?: Array<{
       geometry: { coordinates: [number, number] };
-      properties: { name?: string; street?: string; housenumber?: string; city?: string; country?: string };
+      properties: {
+        name?: string;
+        street?: string;
+        housenumber?: string;
+        district?: string;
+        city?: string;
+        country?: string;
+      };
     }>;
   };
 
-  return (json.features || []).map((f) => {
-    const p = f.properties;
-    const parts = [
-      p.name || [p.street, p.housenumber].filter(Boolean).join(' '),
-      p.city,
-      p.country,
-    ].filter(Boolean);
-    return {
-      label: parts.join(', ') || 'Luogo',
-      lat: f.geometry.coordinates[1],
-      lng: f.geometry.coordinates[0],
-    };
-  });
+  return dedupeResults(
+    (json.features || []).map((f) => {
+      const p = f.properties;
+      const main = p.name || [p.street, p.housenumber].filter(Boolean).join(' ');
+      const parts = [main, p.district && p.district !== p.city ? p.district : '', p.city].filter(Boolean);
+      return {
+        label: parts.join(', ') || 'Luogo',
+        lat: f.geometry.coordinates[1],
+        lng: f.geometry.coordinates[0],
+      };
+    })
+  );
+}
+
+async function searchNominatim(q: string, bias?: LatLng): Promise<GeocodeResult[]> {
+  const params = new URLSearchParams({ q, format: 'jsonv2', limit: '6', 'accept-language': 'it' });
+  if (bias) {
+    // Preferenza (non vincolo) per la zona attorno al ciclista
+    const d = 0.3;
+    params.set('viewbox', `${bias.lng - d},${bias.lat + d},${bias.lng + d},${bias.lat - d}`);
+  }
+  const res = await fetch(`${NOMINATIM_BASE}?${params.toString()}`);
+  if (!res.ok) throw new Error(`Ricerca indirizzi non disponibile (${res.status})`);
+  const rows = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
+  return dedupeResults(
+    rows.map((r) => ({
+      label: r.display_name.split(', ').slice(0, 3).join(', '),
+      lat: Number(r.lat),
+      lng: Number(r.lon),
+    }))
+  );
+}
+
+/** Photon restituisce un risultato per ogni tronco della stessa via: ne teniamo uno per etichetta. */
+function dedupeResults(results: GeocodeResult[]): GeocodeResult[] {
+  const seen = new Set<string>();
+  return results
+    .filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng))
+    .filter((r) => {
+      const key = r.label.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 5);
 }
 
 /** Estrae istruzioni di svolta semplificate direttamente dalla geometria stradale. */
@@ -174,13 +221,11 @@ function computeLength(coords: LatLng[]): number {
   return d;
 }
 
-/** Calcola alternative ciclabili via BRouter e le ordina in base a distanza + feromoni collettivi. */
-export async function planBikeRoutes(
-  from: LatLng,
-  to: LatLng,
-  pheromoneCells: PheromoneCell[],
-  alpha: number
-): Promise<PlannedRoute[]> {
+/**
+ * Calcola alternative ciclabili via BRouter (non ancora ordinate).
+ * L'ordinamento per distanza + feromoni (α) lo fa `rankRoutes` con le celle della zona del percorso.
+ */
+export async function planBikeRoutes(from: LatLng, to: LatLng): Promise<PlannedRoute[]> {
   const jobs = await Promise.allSettled([
     fetchBrouterProfile(from, to, 'safety', 'Sicuro (ciclabili e vie tranquille)'),
     fetchBrouterProfile(from, to, 'trekking', 'Equilibrato (trekking)'),
@@ -201,37 +246,5 @@ export async function planBikeRoutes(
     throw new Error('Impossibile calcolare percorsi in questo momento (controlla la connessione)');
   }
 
-  return rankRoutes(routes, pheromoneCells, alpha);
-}
-
-/** Percorso dimostrativo a Roma (per testare la vista 3D course-up direttamente dalla scrivania). */
-export function buildDemoRoute(): PlannedRoute {
-  const coords: LatLng[] = [
-    { lat: 41.8902, lng: 12.4922 }, // Colosseo
-    { lat: 41.8909, lng: 12.4890 },
-    { lat: 41.8919, lng: 12.4865 },
-    { lat: 41.8935, lng: 12.4848 }, // Fori Imperiali
-    { lat: 41.8954, lng: 12.4828 }, // Piazza Venezia
-    { lat: 41.8956, lng: 12.4792 },
-    { lat: 41.8952, lng: 12.4756 }, // Largo Argentina
-    { lat: 41.8954, lng: 12.4722 }, // Campo de' Fiori
-    { lat: 41.8936, lng: 12.4706 },
-    { lat: 41.8912, lng: 12.4694 }, // Ponte Sisto
-    { lat: 41.8895, lng: 12.4689 },
-    { lat: 41.8888, lng: 12.4670 }, // Trastevere
-  ];
-  const distM = computeLength(coords);
-  const durSec = distM / 4.2;
-  return {
-    id: 'demo-rome',
-    label: 'Giro demo: Colosseo → Trastevere',
-    source: 'demo',
-    coordinates: coords,
-    distanceM: distM,
-    durationSec: durSec,
-    elevationGainM: 18,
-    pheromoneScore: 0.72,
-    combinedScore: 0.85,
-    steps: deriveStepsFromGeometry(coords, durSec),
-  };
+  return routes;
 }

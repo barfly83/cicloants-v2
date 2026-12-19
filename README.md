@@ -1,71 +1,114 @@
-# CicloAnts v2
+# 🐜 CicloAnts v2 — Navigazione ciclistica a feromoni
 
-Navigazione ciclistica collaborativa basata su **intelligenza collettiva (feromoni / ACO)**, progettata per essere **libera, anonima (zero dati personali)**, **senza abbonamenti** e pensata per uno **smartphone montato sul manubrio**.
+> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove i ciclisti hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
 
-- **App live (PWA):** https://cicloants.pages.dev/
-- **API live (Worker + D1 `WEUR`):** https://cicloants-api.cicloants.workers.dev/api/health
-- **Frontend (PWA):** Vite + TypeScript + MapLibre GL JS (vista 3D *course-up* centrata sulla bici)
-- **Backend:** Cloudflare Workers + D1 SQLite (0 €, **nessuna pausa per inattività**) dietro interfaccia astratta `SyncAdapter`
-- **Identità:** Chiave crittografica anonima **ECDSA P-256** generata in locale (zero email, zero password, codice di recupero esportabile)
-- **Servizi in sella:** POI "al volo" (bozze modificabili post-pedalata), SOS con pressione prolungata (112, SMS locale, Plus Code offline, flash/sirena), Radio Web (Radio Browser API + audio ducking)
+CicloAnts è **libera, anonima (zero dati personali), senza abbonamenti** e pensata per uno **smartphone montato sul manubrio**.
 
-## Avvio rapido in locale
+- **App web (PWA):** https://cicloants.pages.dev/
+- **App Android** (registra anche a schermo spento): [scarica l'APK di sviluppo](https://github.com/barfly83/cicloants-v2/releases/tag/dev)
+- **API:** https://cicloants-api.cicloants.workers.dev/api/health
 
-Requisiti: Node.js 18+ (funziona anche con 20/22).
+📖 **La teoria completa** (stigmergia, ACO, deposito, evaporazione, scelta del percorso, privacy, il tasto SOS) è in **[docs/teoria.md](docs/teoria.md)**, leggibile anche dentro l'app con il pulsante **?**.
+
+---
+
+## Come funziona, in breve
+
+Le formiche (Dorigo, 1992) trovano il percorso ottimale senza un coordinatore centrale:
+
+1. esplorano;
+2. lasciano feromone sul percorso;
+3. i percorsi con più feromone attirano più formiche;
+4. il percorso buono emerge per rinforzo positivo, mentre il feromone dei percorsi abbandonati evapora.
+
+| Formiche | CicloAnts |
+|---|---|
+| Formica | Ciclista |
+| Feromone chimico | Feromone digitale su celle esagonali H3 di ~11 m |
+| Ogni passaggio rinforza la traccia | Ogni uscita depositata: +0.5 / +1 / +1.5 (sconsigliata / normale / ottima) |
+| Formica esploratrice | Cella **pioniera**: la prima volta che qualcuno passa da lì |
+| Evaporazione | `τ(t) = τ₀ · (1 − ρ)^ore`, con ρ = 0.001/h, dimezzamento ~29 giorni (**oggi spenta**, vedi sotto) |
+| Biforcazione | Scelta tra le alternative calcolate da BRouter |
+| Pista d'élite | Tratto rosso sulla mappa |
+
+**Scelta del percorso:**
+
+```
+punteggio = (1 − α) · punteggio_distanza + α · punteggio_feromoni
+```
+
+`α = 0` vuol dire percorso più corto; `α = 1` vuol dire massima fiducia nella saggezza collettiva (predefinito 0.7).
+
+**Le tracce non vengono agganciate alle strade.** Marciapiedi, contromano, rampe e scorciatoie che le mappe ufficiali non conoscono sono proprio l'informazione da raccogliere.
+
+### ⚠️ Evaporazione spenta (fase di costruzione mappa)
+
+Per ora i feromoni **non evaporano**: serve accumulare tracce su tutta la mappa finché la comunità è piccola. **Prima della produzione va riaccesa** in due punti con lo stesso valore:
+
+- `EVAPORATION_ENABLED = true` in [`apps/web/src/core/pheromones.ts`](apps/web/src/core/pheromones.ts)
+- `EVAPORATION_PER_HOUR = "0.001"` in [`backend/wrangler.toml`](backend/wrangler.toml)
+
+Il server applica già la formula corretta (il vecchio peso decade *prima* di sommare il nuovo passaggio): basta cambiare i due valori.
+
+---
+
+## Cosa fa l'app
+
+- **Pedala**: registrazione dell'uscita.
+  - Salvataggio continuo sul telefono, con ripresa dopo un crash o una chiusura del browser.
+  - Pausa, e stop a doppio tocco contro gli urti sul manubrio.
+  - Fix GPS imprecisi scartati, tratti in auto o in treno tagliati.
+  - A fine uscita scegli: **deposita feromoni** (con valutazione), **tieni privata** o **elimina**. L'invio è a blocchi e riprende da solo quando torna la rete.
+- **Mappa**:
+  - da vicino, nastro colorato di celle da 11 m lungo i passaggi reali;
+  - da lontano, esagoni aggregati da ~76 m;
+  - in viola, le **piste ciclabili ufficiali** di OpenStreetMap;
+  - scala colori logaritmica e relativa alla zona visibile (azzurro → verde → arancio → rosso).
+- **Pianifica**: percorsi BRouter (sicuro / equilibrato / veloce) ordinati con α, navigazione vocale, ricalcolo se esci dal percorso, export GPX.
+- **Uscite**: uscite da decidere, coda di invio, punti segnalati al volo da completare, storico, import ed export GPX.
+- **Formicaio** (separato dalle funzioni di guida): statistiche personali e classifica anonima delle formiche cicliste (km, uscite, celle pioniere; totale e del mese). I km li calcola il server dalle celle, non si dichiarano.
+- **SOS**: pressione prolungata per 1,5 s. Mostra posizione e Plus Code anche offline, chiamata al 112, SMS con la posizione a un contatto di fiducia, sirena e flash. Il perché è spiegato in [docs/teoria.md](docs/teoria.md#il-tasto-sos-perché-cè).
+- **Radio**: preferite Radio Onda Rossa, Rai Radio 3 e Radio Quar, più la ricerca su Radio Browser. Il volume si abbassa durante gli avvisi vocali.
+
+## Privacy
+
+- Nessun account: l'identità è una chiave **ECDSA P-256** generata sul telefono; la chiave privata non lascia mai il dispositivo.
+- La traccia completa **resta sul telefono**. Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico), **dopo aver tagliato i primi e gli ultimi 300 m**.
+- Per la classifica il server conserva solo **totali per pseudonimo**, mai quali celle hai depositato.
+- Contatti SOS, bozze POI e storico delle uscite restano in `IndexedDB` sul dispositivo.
+
+---
+
+## Sviluppo
+
+Requisiti: Node.js 18+ (CI su Node 22).
 
 ```bash
-# 1. Installa tutte le dipendenze (frontend + backend)
 npm install
+npm run dev                       # PWA in locale
+npm test && npm run typecheck     # test (geo, tracce, privacy, feromoni, GPX, crypto, markdown) + tipi
 
-# 2. Avvia la PWA in locale (funziona anche offline/senza backend)
-npm run dev
-
-# 3. Esegui test automatici (geo, Plus Code, privacy, feromoni, crypto ECDSA) e typecheck
-npm test
-npm run typecheck
-
-# 4. (Opzionale) In un altro terminale, avvia il backend Cloudflare Worker + D1 locale
+# Backend locale (Worker + D1)
 npm run backend:db:migrate:local
+echo 'JWT_SECRET=una-stringa-lunga-almeno-32-caratteri' > backend/.dev.vars
 npm run backend:dev
 ```
 
-Per provare la navigazione 3D *course-up* **senza uscire in bici**, nella schermata **Pedala** puoi premere **Simula giro** (simula una pedalata a Roma con heading dinamico, svolta vocale e telemetria reale).
+### App Android
 
-## Deploy gratuito su Cloudflare (0 €, nessuna carta richiesta per il piano Free)
+La PWA viene impacchettata con **Capacitor 6**. La registrazione in background usa `@capacitor-community/background-geolocation`, un servizio in primo piano con notifica fissa. A ogni push su `main` GitHub Actions compila l'APK e lo pubblica nella release [`dev`](https://github.com/barfly83/cicloants-v2/releases/tag/dev). Dettagli in [docs/android-apk.md](docs/android-apk.md).
 
-### 1. Backend (Cloudflare Worker + D1)
-```bash
-cd backend
-npx wrangler login
-npx wrangler d1 create cicloants-db
-# Copia il database_id stampato in backend/wrangler.toml
-npx wrangler d1 migrations apply cicloants-db --remote
-npx wrangler secret put JWT_SECRET   # inserisci una stringa casuale lunga (>= 32 caratteri)
-npx wrangler deploy
-```
+### Deploy (GitHub Actions)
 
-### 2. Frontend (Cloudflare Pages)
-1. Collega il repository a **Cloudflare Pages** (oppure carica `apps/web/dist`).
-2. Impostazioni build:
-   - Build command: `npm run build`
-   - Output directory: `apps/web/dist`
-   - Variabile d'ambiente: `VITE_API_BASE_URL=https://cicloants-api.<tuo-sottodominio>.workers.dev`
+Il workflow [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) esegue test, typecheck e build su ogni push/PR. Su `main`:
 
-## Deploy automatico (GitHub Actions)
-
-Il workflow [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) esegue automaticamente `npm test`, `npm run typecheck` e `npm run build` su ogni push/PR verso `main`.
-
-Su push verso `main`, se è presente il secret **`CLOUDFLARE_API_TOKEN`** nel repository (`CLOUDFLARE_ACCOUNT_ID` è già configurato), applica le eventuali nuove migrazioni D1, aggiorna il Worker **`cicloants-api`** e pubblica la PWA su **Cloudflare Pages** (`cicloants.pages.dev`).
-
-Permessi consigliati per il token API Cloudflare (User API Tokens → Create Custom Token):
-- `Account` → `Workers Scripts` → `Edit`
-- `Account` → `D1` → `Edit`
-- `Account` → `Cloudflare Pages` → `Edit`
-
-## Note sulla privacy
-- Le tracce GPS **non** vengono mai inviate intere al server: il client rimuove automaticamente i primi e ultimi 300 m (`ENDPOINT_TRIM_METERS`) e invia solo celle aggregate **H3**.
-- Contatti SOS, bozze POI e storico personale restano confinati in `IndexedDB` sul dispositivo.
-- La chiave privata dell'identità anonima non lascia mai il dispositivo.
+- applica le migrazioni D1, aggiorna il Worker e pubblica la PWA su Cloudflare Pages (secret `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`);
+- compila e pubblica l'APK Android (secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`).
 
 ## Architettura
+
 Vedi [docs/architettura.md](docs/architettura.md).
+
+## Storia
+
+La v1 (vanilla JS + Leaflet + Supabase) è su [barfly83/cicloants](https://github.com/barfly83/cicloants). I suoi feromoni (13 uscite, aprile 2026) sono stati convertiti nel formato v2 con [`scripts/import-v1.ts`](scripts/import-v1.ts), applicando le stesse regole di privacy della v2.

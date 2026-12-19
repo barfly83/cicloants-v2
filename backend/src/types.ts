@@ -2,6 +2,8 @@ export interface Env {
   DB: D1Database;
   JWT_SECRET: string;
   ALLOWED_ORIGIN?: string;
+  /** Evaporazione feromoni per ora ("0" = spenta, fase di costruzione mappa). */
+  EVAPORATION_PER_HOUR?: string;
 }
 
 export type PoiCategory =

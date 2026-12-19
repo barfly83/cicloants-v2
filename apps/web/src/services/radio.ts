@@ -12,8 +12,36 @@ const RADIO_BROWSER_MIRRORS = [
   'https://at1.api.radio-browser.info',
 ];
 
-/** Stazioni italiane libere di fallback se la ricerca è offline/temporaneamente non raggiungibile. */
+/**
+ * Radio preferite (in testa) + stazioni libere di riserva, usate anche se Radio Browser non risponde.
+ * Nota: Radio Onda Rossa trasmette in OGG/Vorbis, che Safari su iPhone non riproduce.
+ */
 export const FALLBACK_STATIONS: RadioStation[] = [
+  {
+    uuid: 'fav-onda-rossa',
+    name: 'Radio Onda Rossa',
+    url: 'https://s.streampunk.cc/ondarossa.ogg',
+    tags: 'indipendente, roma, informazione',
+    bitrate: 0,
+    country: 'Italy',
+  },
+  {
+    uuid: 'fav-rai-r3',
+    name: 'Rai Radio 3',
+    url: 'https://icestreaming.rai.it/3.mp3',
+    tags: 'cultura, classica, jazz',
+    bitrate: 128,
+    country: 'Italy',
+  },
+  {
+    uuid: 'fav-radio-quar',
+    name: 'Radio Quar',
+    // Stream a 128 kbps invece di 320: ~55 MB/ora di dati mobili invece di ~140
+    url: 'https://radioquar.com/radio/8000/radio128.mp3',
+    tags: 'indipendente, musica',
+    bitrate: 128,
+    country: 'Italy',
+  },
   {
     uuid: 'fallback-rp',
     name: 'Radio Popolare',
@@ -60,7 +88,8 @@ export class RadioEngine {
 
   constructor() {
     this.audio.preload = 'none';
-    this.audio.crossOrigin = 'anonymous';
+    // Niente crossOrigin: alcune radio libere (es. Onda Rossa) non inviano header CORS
+    // e il volume/ducking funziona comunque senza Web Audio.
     this.audio.volume = this.baseVolume;
 
     this.audio.addEventListener('playing', () => {
@@ -148,9 +177,12 @@ export class RadioEngine {
             country: r.country || '',
           }));
         if (httpsOnly.length > 0) {
-          this.stations = httpsOnly;
-          this.currentIdx = 0;
-          return httpsOnly;
+          // Le preferite restano sempre in testa, seguite dai risultati della ricerca
+          const favs = FALLBACK_STATIONS.filter((f) => f.uuid.startsWith('fav-'));
+          const favUrls = new Set(favs.map((f) => f.url));
+          this.stations = [...favs, ...httpsOnly.filter((r) => !favUrls.has(r.url))];
+          this.currentIdx = favs.length;
+          return this.stations;
         }
       } catch {
         // Prova il mirror successivo

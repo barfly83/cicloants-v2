@@ -15,6 +15,7 @@
     "backend:dev": "npm --workspace=backend run dev",
     "backend:deploy": "npm --workspace=backend run deploy",
     "backend:db:migrate:local": "npm --workspace=backend run db:migrate:local",
-    "backend:db:migrate:remote": "npm --workspace=backend run db:migrate:remote"
+    "backend:db:migrate:remote": "npm --workspace=backend run db:migrate:remote",
+    "android:sync": "npm run build && cd apps/web && npx cap sync android"
   }
 }

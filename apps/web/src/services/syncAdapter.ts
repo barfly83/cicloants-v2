@@ -4,6 +4,8 @@ import type {
   PheromoneCell,
   PoiCategory,
 } from '../core/types';
+import { aggregateCells, filterCellsInBBox } from '../core/pheromones';
+import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES } from '../core/privacy';
 import { localStore } from '../storage/db';
 import { signNonce } from './identity';
 
@@ -14,6 +16,39 @@ export interface BBox {
   east: number;
 }
 
+/** Massimo di celle per singolo invio (il server ne accetta fino a 1000). */
+export const PHEROMONE_UPLOAD_CHUNK = 800;
+
+export interface LeaderboardRider {
+  alias: string;
+  km: number;
+  rides: number;
+  cells: number;
+  pioneerCells: number;
+  isMe: boolean;
+}
+
+export interface Leaderboard {
+  period: string;
+  riders: LeaderboardRider[];
+  me: { km: number; rides: number; cells: number; pioneerCells: number; rank: number } | null;
+}
+
+export interface DepositResult {
+  accepted: number;
+  /** Celle in cui nessuno era mai passato prima (solo con backend condiviso). */
+  pioneer: number;
+}
+
+export type PheromoneResolution = typeof PHEROMONE_H3_RES | typeof PHEROMONE_COARSE_RES;
+
+/** Celle dalla cache locale, filtrate per zona e (se serve) aggregate per la vista da lontano. */
+async function localCells(bbox: BBox | undefined, res: PheromoneResolution): Promise<PheromoneCell[]> {
+  const all = await localStore.getPheromoneCells();
+  const inView = bbox ? filterCellsInBBox(all, bbox) : all;
+  return res === PHEROMONE_H3_RES ? inView : aggregateCells(inView, res);
+}
+
 /**
  * Interfaccia astratta di sincronizzazione:
  * permette di sostituire Cloudflare Workers + D1 con PocketBase o una VPS propria
@@ -21,8 +56,15 @@ export interface BBox {
  */
 export interface SyncAdapter {
   readonly mode: 'remote' | 'local';
-  fetchPheromones(bbox?: BBox): Promise<PheromoneCell[]>;
-  submitPheromoneCells(h3Cells: string[], quality?: number): Promise<{ accepted: number }>;
+  /** Celle nella zona: res 12 (dettaglio, ~11 m) o res 10 (aggregato, ~76 m). */
+  fetchPheromones(bbox?: BBox, res?: PheromoneResolution): Promise<PheromoneCell[]>;
+  /**
+   * Invia AL MASSIMO `PHEROMONE_UPLOAD_CHUNK` celle: per tracce lunghe chiamare a blocchi.
+   * `chunkIndex` = 0 per il primo blocco di un'uscita (conta come una uscita in classifica).
+   */
+  submitPheromoneCells(h3Cells: string[], quality?: number, chunkIndex?: number): Promise<DepositResult>;
+  fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard>;
+  setAlias(alias: string): Promise<string>;
   fetchPois(bbox?: BBox): Promise<CommunityPoi[]>;
   publishPoi(input: {
     lat: number;
@@ -37,13 +79,21 @@ export interface SyncAdapter {
 export class LocalOnlySyncAdapter implements SyncAdapter {
   readonly mode = 'local' as const;
 
-  async fetchPheromones(): Promise<PheromoneCell[]> {
-    return localStore.getPheromoneCells();
+  async fetchPheromones(bbox?: BBox, res: PheromoneResolution = PHEROMONE_H3_RES): Promise<PheromoneCell[]> {
+    return localCells(bbox, res);
   }
 
-  async submitPheromoneCells(h3Cells: string[], quality = 1): Promise<{ accepted: number }> {
+  async submitPheromoneCells(h3Cells: string[], quality = 1): Promise<DepositResult> {
     await localStore.depositLocalCells(h3Cells, quality);
-    return { accepted: h3Cells.length };
+    return { accepted: h3Cells.length, pioneer: 0 };
+  }
+
+  async fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard> {
+    return { period, riders: [], me: null };
+  }
+
+  async setAlias(alias: string): Promise<string> {
+    return alias;
   }
 
   async fetchPois(): Promise<CommunityPoi[]> {
@@ -128,18 +178,32 @@ export class CloudflareSyncAdapter implements SyncAdapter {
     return token;
   }
 
-  async fetchPheromones(bbox?: BBox): Promise<PheromoneCell[]> {
-    const qs = bbox
-      ? `?s=${bbox.south.toFixed(4)}&w=${bbox.west.toFixed(4)}&n=${bbox.north.toFixed(4)}&e=${bbox.east.toFixed(4)}`
-      : '';
-    const res = await fetch(this.endpoint(`/api/pheromones${qs}`));
-    if (!res.ok) throw new Error(`Lettura feromoni fallita (${res.status})`);
-    const data = (await res.json()) as { cells: PheromoneCell[] };
-    await localStore.upsertPheromoneCells(data.cells);
-    return data.cells;
+  async fetchPheromones(bbox?: BBox, res: PheromoneResolution = PHEROMONE_H3_RES): Promise<PheromoneCell[]> {
+    const params = new URLSearchParams({ res: String(res) });
+    if (bbox) {
+      params.set('s', bbox.south.toFixed(5));
+      params.set('w', bbox.west.toFixed(5));
+      params.set('n', bbox.north.toFixed(5));
+      params.set('e', bbox.east.toFixed(5));
+    }
+    try {
+      const res2 = await fetch(this.endpoint(`/api/pheromones?${params.toString()}`));
+      if (!res2.ok) throw new Error(`Lettura feromoni fallita (${res2.status})`);
+      const data = (await res2.json()) as { cells: PheromoneCell[] };
+      // In cache solo il dettaglio: l'aggregato si ricalcola dalle celle fini
+      if (res === PHEROMONE_H3_RES) await localStore.upsertPheromoneCells(data.cells);
+      return data.cells;
+    } catch (err) {
+      // Offline: si mostra quello che c'è in cache (propri depositi + zone già viste)
+      console.warn('Feromoni remoti non disponibili, uso la cache locale:', err);
+      return localCells(bbox, res);
+    }
   }
 
-  async submitPheromoneCells(h3Cells: string[], quality = 1): Promise<{ accepted: number }> {
+  async submitPheromoneCells(h3Cells: string[], quality = 1, chunkIndex = 0): Promise<DepositResult> {
+    if (h3Cells.length > PHEROMONE_UPLOAD_CHUNK) {
+      throw new Error(`Troppe celle in un solo invio (${h3Cells.length} > ${PHEROMONE_UPLOAD_CHUNK})`);
+    }
     const token = await this.ensureToken();
     const res = await fetch(this.endpoint('/api/pheromones'), {
       method: 'POST',
@@ -147,12 +211,37 @@ export class CloudflareSyncAdapter implements SyncAdapter {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ cells: h3Cells, quality }),
+      body: JSON.stringify({ cells: h3Cells, quality, chunkIndex }),
     });
     if (!res.ok) throw new Error(`Invio feromoni fallito (${res.status})`);
-    const data = (await res.json()) as { accepted: number };
+    const data = (await res.json()) as DepositResult;
     await localStore.depositLocalCells(h3Cells, quality);
-    return data;
+    return { accepted: data.accepted ?? 0, pioneer: data.pioneer ?? 0 };
+  }
+
+  async fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard> {
+    let headers: HeadersInit = {};
+    try {
+      headers = { Authorization: `Bearer ${await this.ensureToken()}` };
+    } catch {
+      // Classifica leggibile anche senza autenticazione (senza la propria posizione)
+    }
+    const res = await fetch(this.endpoint(`/api/leaderboard?period=${period}`), { headers });
+    if (!res.ok) throw new Error(`Classifica non disponibile (${res.status})`);
+    return (await res.json()) as Leaderboard;
+  }
+
+  async setAlias(alias: string): Promise<string> {
+    const token = await this.ensureToken();
+    const res = await fetch(this.endpoint('/api/profile/alias'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ alias }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { alias?: string; error?: string };
+    if (!res.ok || !data.alias) throw new Error(data.error || `Cambio pseudonimo fallito (${res.status})`);
+    this.token = null; // il token contiene il vecchio pseudonimo
+    return data.alias;
   }
 
   async fetchPois(bbox?: BBox): Promise<CommunityPoi[]> {

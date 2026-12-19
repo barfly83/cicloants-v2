@@ -21,7 +21,10 @@
           <div id="nav-turn-dist" class="nav-turn-dist">—</div>
           <div id="nav-instruction" class="nav-instruction">Pronto a partire</div>
         </div>
-        <button id="btn-stop-ride" class="btn-stop-ride" title="Termina giro" aria-label="Termina giro">Stop</button>
+        <div class="nav-banner-actions">
+          <button id="btn-pause-ride" class="btn-pause-ride" title="Pausa registrazione" aria-label="Pausa registrazione">⏸</button>
+          <button id="btn-stop-ride" class="btn-stop-ride" title="Termina uscita (tocca due volte)" aria-label="Termina uscita">Stop</button>
+        </div>
       </header>
 
       <!-- Barra avviso fuori percorso -->
@@ -34,7 +37,16 @@
           <span>CicloAnts</span>
           <span id="sync-badge" class="badge badge-local">Locale</span>
         </div>
-        <button id="btn-locate" class="icon-fab" title="La mia posizione" aria-label="Centra sulla mia posizione">◎</button>
+        <div class="top-actions">
+          <button id="btn-info" class="icon-fab" title="Come funziona CicloAnts" aria-label="Come funziona">?</button>
+          <button id="btn-locate" class="icon-fab" title="La mia posizione" aria-label="Centra sulla mia posizione">◎</button>
+        </div>
+      </div>
+
+      <!-- Legenda mappa (solo fuori dalla modalità Pedala) -->
+      <div id="map-legend" class="map-legend" aria-label="Legenda mappa">
+        <div class="legend-row"><span class="legend-ramp"></span><span>Feromoni: pochi → tanti passaggi</span></div>
+        <div class="legend-row"><span class="legend-cycleway"></span><span>Pista ciclabile ufficiale</span></div>
       </div>
 
       <!-- Pannello scorrevole / schede (Pianifica, Bozze, Profilo) -->
@@ -73,9 +85,9 @@
         </div>
         <div class="telemetry-bar">
           <div><strong id="tel-speed">0</strong><small>km/h</small></div>
-          <div><strong id="tel-dist">—</strong><small>restanti</small></div>
-          <div><strong id="tel-eta">—</strong><small>tempo</small></div>
-          <div><strong id="tel-mode">GPS</strong><small>modalità</small></div>
+          <div><strong id="tel-done">0.00</strong><small>km fatti</small></div>
+          <div><strong id="tel-dist">—</strong><small id="tel-dist-label">tempo</small></div>
+          <div><strong id="tel-mode" class="rec-state">GPS…</strong><small>traccia</small></div>
         </div>
       </div>
 
@@ -86,7 +98,7 @@
           <button id="btn-close-radio" class="icon-btn" aria-label="Chiudi radio">✕</button>
         </div>
         <div class="radio-now">
-          <div id="radio-station-name" class="radio-station-name">Radio Popolare</div>
+          <div id="radio-station-name" class="radio-station-name">Radio Onda Rossa</div>
           <div id="radio-status" class="radio-status">Pronta</div>
         </div>
         <div class="radio-controls-row">
@@ -136,8 +148,11 @@
         <button class="tab-btn tab-btn-ride" data-tab="ride">
           <span>🚴</span><small>Pedala</small>
         </button>
-        <button class="tab-btn" data-tab="drafts">
-          <span>📌</span><small>Bozze <b id="drafts-badge" class="tab-badge hidden">0</b></small>
+        <button class="tab-btn" data-tab="rides">
+          <span>📒</span><small>Uscite <b id="rides-badge" class="tab-badge hidden">0</b></small>
+        </button>
+        <button class="tab-btn" data-tab="colony">
+          <span>🐜</span><small>Formicaio</small>
         </button>
         <button class="tab-btn" data-tab="profile">
           <span>🛡️</span><small>Profilo</small>

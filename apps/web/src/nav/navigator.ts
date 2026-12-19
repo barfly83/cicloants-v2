@@ -1,4 +1,6 @@
 import { bearingDeg, haversineM, snapToPolyline } from '../core/geo';
+import { MAX_ACCURACY_M } from '../core/track';
+import { watchPosition, type StopWatching } from '../services/geoSource';
 import type { LatLng, PlannedRoute, RouteStep, TrackPoint } from '../core/types';
 
 export interface NavTelemetry {
@@ -12,31 +14,38 @@ export interface NavTelemetry {
   nextStep: RouteStep | null;
   distToTurnM: number;
   trackPoints: TrackPoint[];
-  simulated: boolean;
+  recording: 'on' | 'paused';
+  /** false finché il GPS non dà un fix abbastanza preciso da essere registrato. */
+  gpsGood: boolean;
 }
 
+/** Distanza minima tra due punti registrati (riduce il rumore da fermi e il peso in memoria). */
+const MIN_POINT_SPACING_M = 6;
+
 /**
- * Motore di navigazione & registrazione traccia.
- * Supporta sia GPS reale dal manubrio sia simulazione percorso dalla scrivania.
+ * Motore di navigazione & registrazione traccia (solo GPS reale).
+ * La traccia viene notificata a ogni nuovo punto (`onTrackChange`) così il controller può
+ * salvarla di continuo e riprenderla dopo un crash o una chiusura del browser.
  */
 export class RideNavigator {
-  private watchId: number | null = null;
-  private simTimer: number | null = null;
+  private stopWatching: StopWatching | null = null;
+  private starting = false;
   private wakeLock: WakeLockSentinel | null = null;
   private route: PlannedRoute | null = null;
   private stepIdx = 0;
   private announcedStepIdx = -1;
   private track: TrackPoint[] = [];
+  private paused = false;
+  private nextIsSegmentStart = false;
   private lastHeading = 0;
-  private lastPos: LatLng = { lat: 41.894, lng: 12.482 };
-  private simSegmentIdx = 0;
-  private simProgress = 0;
+  private lastPos: LatLng | null = null;
+  private lastFixTs = 0;
   private voiceEnabled = true;
   private offRouteSinceMs: number | null = null;
   private lastRerouteMs = 0;
 
   onUpdate?: (telemetry: NavTelemetry) => void;
-  onArrive?: (track: TrackPoint[]) => void;
+  onTrackChange?: (track: TrackPoint[], paused: boolean) => void;
   onError?: (msg: string) => void;
   onSpeak?: (text: string) => void;
   onOffRouteReroute?: (from: LatLng, destination: LatLng) => void;
@@ -54,7 +63,7 @@ export class RideNavigator {
     this.speak('Percorso ricalcolato');
   }
 
-  getLastPosition(): LatLng {
+  getLastPosition(): LatLng | null {
     return this.lastPos;
   }
 
@@ -67,143 +76,130 @@ export class RideNavigator {
   }
 
   isActive(): boolean {
-    return this.watchId !== null || this.simTimer !== null;
+    return this.stopWatching !== null || this.starting;
   }
 
-  async startGps(route: PlannedRoute | null): Promise<void> {
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  /**
+   * Avvia GPS + registrazione. Con `resumeTrack` continua una registrazione interrotta:
+   * il primo punto nuovo apre un tratto separato (non si inventa la strada fatta nel frattempo).
+   */
+  async startGps(route: PlannedRoute | null, resumeTrack: TrackPoint[] = [], startPaused = false): Promise<void> {
     this.stop();
     this.route = route;
     this.stepIdx = 0;
     this.announcedStepIdx = -1;
     this.offRouteSinceMs = null;
     this.lastRerouteMs = 0;
-    this.track = [];
+    this.track = resumeTrack.slice();
+    this.paused = startPaused;
+    this.nextIsSegmentStart = this.track.length > 0;
 
-    if (!('geolocation' in navigator)) {
-      this.onError?.('Geolocalizzazione non supportata su questo dispositivo.');
-      return;
+    this.starting = true;
+    await this.acquireWakeLock();
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+
+    try {
+      const stop = await watchPosition(
+        (fix) => {
+          if (!this.starting && !this.stopWatching) return; // arrivato dopo stop()
+          const current: LatLng = { lat: fix.lat, lng: fix.lng };
+          const movedM = this.lastPos ? haversineM(this.lastPos, current) : 0;
+          // Alcuni GPS (e alcuni browser) non forniscono la velocità: la si stima dagli ultimi due fix
+          const dtSec = this.lastFixTs ? (fix.ts - this.lastFixTs) / 1000 : 0;
+          const speedMs =
+            fix.speedMs != null && Number.isFinite(fix.speedMs)
+              ? Math.max(0, fix.speedMs)
+              : dtSec > 0.3 && dtSec < 30
+                ? movedM / dtSec
+                : 0;
+          this.lastFixTs = fix.ts;
+
+          let heading = this.lastHeading;
+          if (fix.headingDeg != null && Number.isFinite(fix.headingDeg) && speedMs > 1) {
+            heading = fix.headingDeg;
+          } else if (this.lastPos && movedM > 4) {
+            heading = bearingDeg(this.lastPos, current);
+          }
+
+          this.handleFix(current, heading, speedMs * 3.6, fix.accuracyM, fix.ts);
+        },
+        (msg) => this.onError?.(msg)
+      );
+      if (this.starting) {
+        this.stopWatching = stop;
+      } else {
+        stop(); // stop() chiamato mentre si avviava
+      }
+    } catch (err) {
+      this.onError?.(err instanceof Error ? err.message : 'Impossibile avviare il GPS');
+    } finally {
+      this.starting = false;
     }
-
-    await this.acquireWakeLock();
-
-    this.watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const current: LatLng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        const movedM = haversineM(this.lastPos, current);
-
-        let heading = this.lastHeading;
-        if (typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading) && (pos.coords.speed ?? 0) > 1) {
-          heading = pos.coords.heading;
-        } else if (movedM > 4) {
-          heading = bearingDeg(this.lastPos, current);
-        }
-
-        const speedKmh =
-          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
-            ? Math.max(0, pos.coords.speed * 3.6)
-            : 0;
-
-        this.handleFix(current, heading, speedKmh, pos.coords.accuracy ?? null, false);
-      },
-      (err) => {
-        this.onError?.(`Errore GPS: ${err.message}`);
-      },
-      { enableHighAccuracy: true, maximumAge: 1000, timeout: 12000 }
-    );
   }
 
-  /** Simula una pedalata a ~18 km/h lungo il percorso per provare la UI course-up 3D senza uscire. */
-  async startSimulation(route: PlannedRoute): Promise<void> {
-    this.stop();
-    this.route = route;
-    this.stepIdx = 0;
-    this.announcedStepIdx = -1;
-    this.offRouteSinceMs = null;
-    this.lastRerouteMs = 0;
-    this.track = [];
-    this.simSegmentIdx = 0;
-    this.simProgress = 0;
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.onTrackChange?.(this.track.slice(), true);
+  }
 
-    if (route.coordinates.length < 2) return;
-    await this.acquireWakeLock();
-
-    const speedMs = 5.2; // ~18.7 km/h
-    const tickMs = 350;
-    const stepMeters = speedMs * (tickMs / 1000);
-
-    const firstHeading = bearingDeg(route.coordinates[0], route.coordinates[1]);
-    this.handleFix(route.coordinates[0], firstHeading, speedMs * 3.6, 5, true);
-
-    this.simTimer = window.setInterval(() => {
-      const coords = this.route?.coordinates;
-      if (!coords || this.simSegmentIdx >= coords.length - 1) {
-        this.stop();
-        this.onArrive?.(this.track.slice());
-        return;
-      }
-
-      const a = coords[this.simSegmentIdx];
-      const b = coords[this.simSegmentIdx + 1];
-      const segLen = Math.max(1, haversineM(a, b));
-      this.simProgress += stepMeters / segLen;
-
-      while (this.simProgress >= 1 && this.simSegmentIdx < coords.length - 2) {
-        this.simProgress -= 1;
-        this.simSegmentIdx++;
-      }
-
-      if (this.simSegmentIdx >= coords.length - 1 || this.simProgress >= 1) {
-        const end = coords[coords.length - 1];
-        this.handleFix(end, this.lastHeading, 0, 5, true);
-        this.stop();
-        this.onArrive?.(this.track.slice());
-        return;
-      }
-
-      const p1 = coords[this.simSegmentIdx];
-      const p2 = coords[this.simSegmentIdx + 1];
-      const interpolated: LatLng = {
-        lat: p1.lat + (p2.lat - p1.lat) * this.simProgress,
-        lng: p1.lng + (p2.lng - p1.lng) * this.simProgress,
-      };
-      const heading = bearingDeg(p1, p2);
-      this.handleFix(interpolated, heading, speedMs * 3.6, 5, true);
-    }, tickMs);
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.nextIsSegmentStart = this.track.length > 0;
+    this.onTrackChange?.(this.track.slice(), false);
   }
 
   stop(): void {
-    if (this.watchId !== null) {
-      navigator.geolocation.clearWatch(this.watchId);
-      this.watchId = null;
+    this.starting = false;
+    if (this.stopWatching) {
+      this.stopWatching();
+      this.stopWatching = null;
     }
-    if (this.simTimer !== null) {
-      window.clearInterval(this.simTimer);
-      this.simTimer = null;
-    }
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.speechSynthesis?.cancel();
     this.releaseWakeLock();
   }
+
+  /** Il wake lock viene rilasciato dal sistema quando la pagina va in background: lo si richiede al ritorno. */
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible' && this.stopWatching !== null) {
+      void this.acquireWakeLock();
+    } else if (document.visibilityState === 'hidden') {
+      this.onTrackChange?.(this.track.slice(), this.paused);
+    }
+  };
 
   private handleFix(
     position: LatLng,
     headingDeg: number,
     speedKmh: number,
     accuracyM: number | null,
-    simulated: boolean
+    ts: number
   ): void {
     this.lastPos = position;
     this.lastHeading = headingDeg;
 
-    const lastPt = this.track[this.track.length - 1];
-    if (!lastPt || haversineM(lastPt, position) >= 6) {
-      this.track.push({
-        lat: position.lat,
-        lng: position.lng,
-        ts: Date.now(),
-        speedMs: speedKmh / 3.6,
-        heading: headingDeg,
-        accuracyM,
-      });
+    const gpsGood = accuracyM == null || accuracyM <= MAX_ACCURACY_M;
+    if (!this.paused && gpsGood) {
+      const lastPt = this.track[this.track.length - 1];
+      if (this.nextIsSegmentStart || !lastPt || haversineM(lastPt, position) >= MIN_POINT_SPACING_M) {
+        this.track.push({
+          lat: position.lat,
+          lng: position.lng,
+          ts,
+          speedMs: speedKmh / 3.6,
+          heading: headingDeg,
+          accuracyM,
+          ...(this.nextIsSegmentStart ? { segmentStart: true } : {}),
+        });
+        this.nextIsSegmentStart = false;
+        this.onTrackChange?.(this.track.slice(), false);
+      }
     }
 
     let offRoute = false;
@@ -216,9 +212,9 @@ export class RideNavigator {
       const snapped = snapToPolyline(position, this.route.coordinates);
       offRoute = snapped.distanceM > 45;
 
-      // Ricalcolo automatico dopo 8s continuativi fuori percorso (solo GPS reale, cooldown 25s)
+      // Ricalcolo automatico dopo 8s continuativi fuori percorso (cooldown 25s)
       const nowMs = Date.now();
-      if (offRoute && !simulated && this.onOffRouteReroute) {
+      if (offRoute && this.onOffRouteReroute) {
         if (this.offRouteSinceMs === null) {
           this.offRouteSinceMs = nowMs;
         } else if (nowMs - this.offRouteSinceMs >= 8000 && nowMs - this.lastRerouteMs >= 25_000) {
@@ -231,7 +227,6 @@ export class RideNavigator {
         this.offRouteSinceMs = null;
       }
 
-      // Distanza residua dal punto agganciato alla fine della traccia
       distRemainingM = haversineM(snapped.snapped, this.route.coordinates[snapped.index + 1] || snapped.snapped);
       for (let i = snapped.index + 1; i < this.route.coordinates.length - 1; i++) {
         distRemainingM += haversineM(this.route.coordinates[i], this.route.coordinates[i + 1]);
@@ -274,8 +269,9 @@ export class RideNavigator {
       timeRemainingSec,
       nextStep,
       distToTurnM,
-      trackPoints: this.track.slice(),
-      simulated,
+      trackPoints: this.track,
+      recording: this.paused ? 'paused' : 'on',
+      gpsGood,
     });
   }
 
@@ -295,8 +291,11 @@ export class RideNavigator {
 
   private async acquireWakeLock(): Promise<void> {
     try {
-      if ('wakeLock' in navigator) {
+      if ('wakeLock' in navigator && !this.wakeLock) {
         this.wakeLock = await navigator.wakeLock.request('screen');
+        this.wakeLock.addEventListener('release', () => {
+          this.wakeLock = null;
+        });
       }
     } catch {
       // Browser potrebbe negarlo in background o batteria scarica

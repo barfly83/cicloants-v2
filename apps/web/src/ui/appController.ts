@@ -1,8 +1,11 @@
-import { encodePlusCode, formatDistance, formatDuration } from '../core/geo';
-import { downloadTextFile, parseGpxTrack, routeToGpx } from '../core/gpx';
+import teoriaMd from '../../../../docs/teoria.md?raw';
+import { encodePlusCode, formatDistance, formatDuration, haversineM } from '../core/geo';
+import { downloadTextFile, parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
-import { trackToAnonymizedCells } from '../core/privacy';
+import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
+import { cleanTrack, trackStats } from '../core/track';
 import type {
+  ActiveRide,
   AnonIdentity,
   AppSettings,
   CommunityPoi,
@@ -11,11 +14,15 @@ import type {
   PlannedRoute,
   PoiCategory,
   PoiDraft,
+  RideQuality,
+  RideRecord,
   RouteStep,
+  TrackPoint,
 } from '../core/types';
 import { POI_META } from '../core/types';
-import { BikeMapView } from '../nav/mapView';
+import { BikeMapView, FINE_PHEROMONE_MIN_ZOOM, type MapViewport } from '../nav/mapView';
 import { RideNavigator } from '../nav/navigator';
+import { isNativeApp } from '../services/geoSource';
 import {
   exportRecoveryCode,
   generateIdentity,
@@ -23,11 +30,19 @@ import {
   loadOrCreateIdentity,
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
-import { buildDemoRoute, planBikeRoutes, searchPlace } from '../services/routing';
-import { createSyncAdapter, type SyncAdapter } from '../services/syncAdapter';
+import { planBikeRoutes, searchPlace } from '../services/routing';
+import {
+  PHEROMONE_UPLOAD_CHUNK,
+  createSyncAdapter,
+  type BBox,
+  type Leaderboard,
+  type PheromoneResolution,
+  type SyncAdapter,
+} from '../services/syncAdapter';
 import { localStore } from '../storage/db';
+import { renderMarkdown } from './markdown';
 
-type Tab = 'plan' | 'ride' | 'drafts' | 'profile';
+type Tab = 'plan' | 'ride' | 'rides' | 'colony' | 'profile' | 'info';
 
 const ARROW_BY_MANEUVER: Record<RouteStep['maneuverType'], string> = {
   depart: '↑',
@@ -39,6 +54,23 @@ const ARROW_BY_MANEUVER: Record<RouteStep['maneuverType'], string> = {
   uturn: '↺',
   arrive: '🏁',
 };
+
+const QUALITY_LABELS: Record<RideQuality, string> = {
+  0.5: '👎 Sconsigliato',
+  1: '👍 Normale',
+  1.5: '⭐ Ottimo',
+};
+
+const STATUS_LABELS: Record<RideRecord['status'], string> = {
+  review: 'Da decidere',
+  pending: 'In attesa di invio',
+  deposited: 'Feromoni depositati',
+  private: 'Privata',
+  too_short: 'Troppo corta',
+};
+
+/** Ogni quanto salvare la registrazione in corso (oltre che a pausa e passaggio in background). */
+const ACTIVE_RIDE_SAVE_MS = 5000;
 
 export class AppController {
   private mapView!: BikeMapView;
@@ -55,10 +87,25 @@ export class AppController {
   private startLabel = '';
   private endLabel = '';
   private routes: PlannedRoute[] = [];
+  private routeCells: PheromoneCell[] = [];
   private selectedRoute: PlannedRoute | null = null;
-  private pheromoneCells: PheromoneCell[] = [];
   private communityPois: CommunityPoi[] = [];
   private drafts: PoiDraft[] = [];
+  private rides: RideRecord[] = [];
+  private leaderboardPeriod: 'all' | 'month' = 'all';
+
+  // Registrazione in corso
+  private rideStartedAt = 0;
+  private recordedM = 0;
+  private recordedCount = 0;
+  private lastActiveSaveMs = 0;
+  private lastPausedState = false;
+  private stopArmedUntil = 0;
+
+  // Feromoni per zona
+  private lastPheroFetch: { bbox: BBox; res: PheromoneResolution; at: number } | null = null;
+  private pheroTimer: number | null = null;
+  private uploading = false;
 
   private sosHoldTimer: number | null = null;
   private sirenCtx: AudioContext | null = null;
@@ -72,36 +119,39 @@ export class AppController {
     this.settings = await localStore.getSettings();
     this.identity = await loadOrCreateIdentity();
     this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
-    this.pheromoneCells = await localStore.getPheromoneCells();
     this.drafts = await localStore.getAllPoiDrafts();
+    this.rides = await localStore.getAllRides();
 
     this.radio.setVolume(this.settings.radioVolume);
     this.navigator.setVoiceEnabled(this.settings.voiceEnabled);
 
     const mapEl = document.getElementById('map')!;
     this.mapView = new BikeMapView(mapEl);
-    this.mapView.setPheromones(this.pheromoneCells);
     this.mapView.setDraftPois(this.drafts);
 
     this.bindEvents();
     this.updateSyncBadge();
-    this.updateDraftsBadge();
+    this.updateRidesBadge();
     this.renderRadioStations(FALLBACK_STATIONS);
     this.openSheet('plan');
 
-    // Sincronizzazione silenziosa all'avvio se il backend Cloudflare è configurato
-    if (this.sync.mode === 'remote') {
-      void this.refreshRemoteData();
-    }
+    void this.centerOnUserIfAllowed();
+    await this.checkInterruptedRide();
+    void this.processPendingUploads();
+    window.addEventListener('online', () => void this.processPendingUploads());
   }
 
+  // ───────────────────────────── Eventi ─────────────────────────────
+
   private bindEvents(): void {
-    // Tabs
     document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const tab = btn.dataset.tab as Tab;
         if (tab === 'ride') {
-          this.enterRideMode(false);
+          // "Pedala" = uscita libera; per seguire un percorso si usa "Naviga" nella scheda del percorso
+          this.selectedRoute = null;
+          this.mapView.setRoute(null);
+          void this.enterRideMode();
         } else {
           this.openSheet(tab);
         }
@@ -111,11 +161,11 @@ export class AppController {
     document.getElementById('btn-close-sheet')!.addEventListener('click', () => {
       document.getElementById('sheet')!.classList.add('hidden');
     });
-
+    document.getElementById('btn-info')!.addEventListener('click', () => this.openSheet('info'));
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
-    document.getElementById('btn-stop-ride')!.addEventListener('click', () => void this.exitRideMode(true));
+    document.getElementById('btn-pause-ride')!.addEventListener('click', () => this.togglePause());
+    document.getElementById('btn-stop-ride')!.addEventListener('click', () => this.handleStopTap());
 
-    // Map clicks in planning mode set A -> B, or reposition a draft POI pin
     this.mapView.onMapClick = (pos) => {
       if (this.inRideMode) return;
       if (this.repositioningDraftId) {
@@ -128,7 +178,7 @@ export class AppController {
           void localStore.savePoiDraft(draft).then(() => {
             this.mapView.setDraftPois(this.drafts);
             this.toast('Posizione della bozza aggiornata!');
-            this.openSheet('drafts');
+            this.openSheet('rides');
           });
         }
         return;
@@ -154,12 +204,15 @@ export class AppController {
       void this.handleUpvotePoi(poiId);
     };
 
-    this.mapView.onBoundsChange = (bbox) => {
+    this.mapView.onBoundsChange = (vp) => {
+      if (this.pheroTimer) window.clearTimeout(this.pheroTimer);
+      this.pheroTimer = window.setTimeout(() => void this.loadPheromonesFor(vp), 450);
+
       if (this.sync.mode !== 'remote' || this.inRideMode) return;
       if (this.boundsTimer) window.clearTimeout(this.boundsTimer);
       this.boundsTimer = window.setTimeout(() => {
         void this.sync
-          .fetchPois(bbox)
+          .fetchPois(vp)
           .then((pois) => {
             this.communityPois = pois;
             this.mapView.setCommunityPois(pois);
@@ -168,15 +221,23 @@ export class AppController {
       }, 700);
     };
 
-    // Navigator callbacks
+    // ── Navigatore / registrazione ──
     this.navigator.onUpdate = (t) => {
       this.mapView.updateBikePosition(t.position, t.headingDeg, t.speedKmh, this.inRideMode);
       this.mapView.setRecordedTrack(t.trackPoints);
 
       document.getElementById('tel-speed')!.textContent = String(Math.round(t.speedKmh));
-      document.getElementById('tel-dist')!.textContent = t.distRemainingM ? formatDistance(t.distRemainingM) : '—';
-      document.getElementById('tel-eta')!.textContent = t.timeRemainingSec ? formatDuration(t.timeRemainingSec) : '—';
-      document.getElementById('tel-mode')!.textContent = t.simulated ? 'DEMO' : 'GPS';
+      document.getElementById('tel-done')!.textContent = formatKm(this.recordedM);
+      if (this.selectedRoute) {
+        document.getElementById('tel-dist')!.textContent = t.distRemainingM ? formatDistance(t.distRemainingM) : '—';
+        document.getElementById('tel-dist-label')!.textContent = 'restanti';
+      } else {
+        document.getElementById('tel-dist')!.textContent = formatDuration((Date.now() - this.rideStartedAt) / 1000);
+        document.getElementById('tel-dist-label')!.textContent = 'tempo';
+      }
+      const mode = document.getElementById('tel-mode')!;
+      mode.textContent = t.recording === 'paused' ? 'PAUSA' : t.gpsGood ? '● REC' : 'GPS…';
+      mode.className = `rec-state ${t.recording === 'paused' ? 'is-paused' : t.gpsGood ? 'is-rec' : 'is-weak'}`;
 
       document.getElementById('offroute-pill')!.classList.toggle('hidden', !t.offRoute);
 
@@ -187,23 +248,14 @@ export class AppController {
       }
     };
 
-    this.navigator.onSpeak = () => {
-      // Abbassa temporaneamente la radio mentre parla il navigatore
-      this.radio.duck(3200);
-    };
-
-    this.navigator.onArrive = (track) => {
-      this.toast('Arrivato a destinazione! 🎉');
-      void this.depositTrackPheromones(track);
-    };
-
+    this.navigator.onTrackChange = (track, paused) => this.onTrackChange(track, paused);
+    this.navigator.onSpeak = () => this.radio.duck(3200);
     this.navigator.onError = (msg) => this.toast(msg);
-
     this.navigator.onOffRouteReroute = (from, destination) => {
       void this.handleAutoReroute(from, destination);
     };
 
-    // Quick POI (1 tap + optional quick category chip)
+    // ── POI al volo ──
     document.getElementById('btn-quick-poi')!.addEventListener('click', () => {
       document.getElementById('quick-poi-strip')!.classList.toggle('hidden');
     });
@@ -215,7 +267,7 @@ export class AppController {
       });
     });
 
-    // Radio
+    // ── Radio ──
     document.getElementById('btn-radio')!.addEventListener('click', () => {
       document.getElementById('radio-drawer')!.classList.toggle('hidden');
     });
@@ -261,7 +313,7 @@ export class AppController {
       }
     };
 
-    // SOS long-press (1.5s) to prevent accidental taps on bumps
+    // ── SOS: pressione prolungata (1.5 s) contro i tocchi accidentali sulle buche ──
     const sosBtn = document.getElementById('btn-sos')!;
     const startHold = (e: Event) => {
       e.preventDefault();
@@ -296,11 +348,14 @@ export class AppController {
     box.innerHTML = '';
     for (const s of stations) {
       const btn = document.createElement('button');
-      btn.innerHTML = `${escapeHtml(s.name)} <small>${escapeHtml(s.country)} · ${s.bitrate || '?'} kbps</small>`;
+      const fav = s.uuid.startsWith('fav-') ? '★ ' : '';
+      btn.innerHTML = `${fav}${escapeHtml(s.name)} <small>${escapeHtml(s.country)}${s.bitrate ? ` · ${s.bitrate} kbps` : ''}</small>`;
       btn.addEventListener('click', () => this.radio.selectAndPlay(s.uuid));
       box.appendChild(btn);
     }
   }
+
+  // ───────────────────────────── Schede ─────────────────────────────
 
   private openSheet(tab: Tab): void {
     this.activeTab = tab;
@@ -310,27 +365,36 @@ export class AppController {
     const titles: Record<Tab, string> = {
       plan: 'Pianifica percorso',
       ride: 'Pedala',
-      drafts: 'Bozze POI da completare',
+      rides: 'Le tue uscite',
+      colony: 'Formicaio',
       profile: 'Identità anonima & Impostazioni',
+      info: 'Come funziona',
     };
     document.getElementById('sheet-title')!.textContent = titles[tab];
-    document.getElementById('sheet')!.classList.remove('hidden');
+    const sheet = document.getElementById('sheet')!;
+    sheet.classList.remove('hidden');
+    sheet.classList.toggle('sheet-tall', tab === 'info');
     this.renderSheetContent();
   }
 
   private renderSheetContent(): void {
     const body = document.getElementById('sheet-body')!;
     if (this.activeTab === 'plan') this.renderPlanSheet(body);
-    else if (this.activeTab === 'drafts') this.renderDraftsSheet(body);
+    else if (this.activeTab === 'rides') this.renderRidesSheet(body);
+    else if (this.activeTab === 'colony') void this.renderColonySheet(body);
     else if (this.activeTab === 'profile') this.renderProfileSheet(body);
+    else if (this.activeTab === 'info') this.renderInfoSheet(body);
   }
+
+  // ── Pianifica ──
 
   private renderPlanSheet(body: HTMLElement): void {
     body.innerHTML = `
       <div class="field">
         <span>Partenza (A)</span>
         <div class="search-row">
-          <input id="inp-start" type="text" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.startLabel)}" />
+          <input id="inp-start" type="search" enterkeyhint="search" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.startLabel)}" />
+          <button id="btn-here-start" class="btn-secondary" title="Usa la mia posizione">📍</button>
           <button id="btn-search-start" class="btn-secondary">Cerca</button>
         </div>
         <div id="sug-start" class="suggest-list hidden"></div>
@@ -338,7 +402,7 @@ export class AppController {
       <div class="field">
         <span>Destinazione (B)</span>
         <div class="search-row">
-          <input id="inp-end" type="text" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.endLabel)}" />
+          <input id="inp-end" type="search" enterkeyhint="search" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.endLabel)}" />
           <button id="btn-search-end" class="btn-secondary">Cerca</button>
         </div>
         <div id="sug-end" class="suggest-list hidden"></div>
@@ -350,18 +414,17 @@ export class AppController {
       </label>
       <div class="btn-row">
         <button id="btn-calc-route" class="btn-primary">Calcola percorso</button>
-        <button id="btn-demo-ride" class="btn-secondary">Simula giro (3D)</button>
       </div>
       <div id="routes-list"></div>
-      <p class="hint">Tocca la mappa per impostare A → B. La modalità <strong>Simula giro (3D)</strong> fa provare subito la vista centrata sulla bici dalla scrivania.</p>
+      <p class="hint">Tocca la mappa per impostare A → B, oppure premi <strong>Pedala</strong> per registrare un'uscita libera: è così che si costruisce la mappa dei feromoni.</p>
     `;
 
     const bindGeocode = (which: 'start' | 'end') => {
       const inp = document.getElementById(`inp-${which}`) as HTMLInputElement;
       const sug = document.getElementById(`sug-${which}`)!;
-      document.getElementById(`btn-search-${which}`)!.addEventListener('click', async () => {
+      const run = async () => {
         try {
-          const results = await searchPlace(inp.value, this.navigator.getLastPosition());
+          const results = await searchPlace(inp.value, this.navigator.getLastPosition() ?? this.mapView.getCenter());
           sug.innerHTML = '';
           if (results.length === 0) {
             sug.classList.add('hidden');
@@ -388,12 +451,27 @@ export class AppController {
           }
           sug.classList.remove('hidden');
         } catch (err) {
-          this.toast(err instanceof Error ? err.message : 'Errore geocoding');
+          this.toast(err instanceof Error ? err.message : 'Errore nella ricerca indirizzi');
         }
+      };
+      document.getElementById(`btn-search-${which}`)!.addEventListener('click', () => void run());
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') void run();
       });
     };
     bindGeocode('start');
     bindGeocode('end');
+
+    document.getElementById('btn-here-start')!.addEventListener('click', () => {
+      this.getCurrentPosition()
+        .then((pos) => {
+          this.startPoint = pos;
+          this.startLabel = 'La mia posizione';
+          (document.getElementById('inp-start') as HTMLInputElement).value = this.startLabel;
+          this.mapView.setPlanEndpoints(this.startPoint, this.endPoint);
+        })
+        .catch((err) => this.toast(err instanceof Error ? err.message : 'Posizione non disponibile'));
+    });
 
     document.getElementById('inp-alpha')!.addEventListener('input', (e) => {
       const v = Number((e.target as HTMLInputElement).value);
@@ -401,7 +479,7 @@ export class AppController {
       document.getElementById('alpha-val')!.textContent = `${Math.round(v * 100)}%`;
       void localStore.saveSettings(this.settings);
       if (this.routes.length > 0) {
-        this.routes = rankRoutes(this.routes, this.pheromoneCells, v);
+        this.routes = rankRoutes(this.routes, this.routeCells, v);
         this.selectedRoute = this.routes[0];
         this.mapView.setRoute(this.selectedRoute);
         this.renderRoutesList();
@@ -409,14 +487,6 @@ export class AppController {
     });
 
     document.getElementById('btn-calc-route')!.addEventListener('click', () => void this.calculateRoutes());
-    document.getElementById('btn-demo-ride')!.addEventListener('click', () => {
-      const demo = buildDemoRoute();
-      this.routes = [demo];
-      this.selectedRoute = demo;
-      this.mapView.setRoute(demo);
-      this.enterRideMode(true);
-    });
-
     this.renderRoutesList();
   }
 
@@ -438,7 +508,7 @@ export class AppController {
         <div class="btn-row">
           <button class="btn-secondary" data-select="${r.id}">Vedi</button>
           <button class="btn-secondary" data-gpx="${r.id}">GPX</button>
-          <button class="btn-primary" data-go="${r.id}">Naviga 3D</button>
+          <button class="btn-primary" data-go="${r.id}">Naviga</button>
         </div>
       `;
       card.querySelector('[data-select]')!.addEventListener('click', () => {
@@ -455,7 +525,7 @@ export class AppController {
       card.querySelector('[data-go]')!.addEventListener('click', () => {
         this.selectedRoute = r;
         this.mapView.setRoute(r);
-        this.enterRideMode(r.source === 'demo');
+        void this.enterRideMode();
       });
       box.appendChild(card);
     }
@@ -468,12 +538,9 @@ export class AppController {
     }
     this.toast('Calcolo percorsi ciclabili con BRouter...');
     try {
-      this.routes = await planBikeRoutes(
-        this.startPoint,
-        this.endPoint,
-        this.pheromoneCells,
-        this.settings.alpha
-      );
+      const routes = await planBikeRoutes(this.startPoint, this.endPoint);
+      this.routeCells = await this.fetchCellsAlong(routes.flatMap((r) => r.coordinates));
+      this.routes = rankRoutes(routes, this.routeCells, this.settings.alpha);
       this.selectedRoute = this.routes[0];
       this.mapView.setRoute(this.selectedRoute);
       this.mapView.fitRoute(this.selectedRoute);
@@ -483,106 +550,488 @@ export class AppController {
     }
   }
 
-  private renderDraftsSheet(body: HTMLElement): void {
-    const draftsOnly = this.drafts.filter((d) => d.status === 'draft');
-    if (draftsOnly.length === 0) {
-      body.innerHTML = `
-        <p class="hint">Nessuna bozza in attesa. Durante la modalità <strong>Pedala</strong>, tocca il pulsante grande <strong>+ POI</strong> per salvare al volo un punto notevole e completarlo qui quando scendi dalla bici.</p>
-      `;
-      return;
+  /** Celle feromone di dettaglio nella zona dei percorsi (per il punteggio α). */
+  private async fetchCellsAlong(points: LatLng[]): Promise<PheromoneCell[]> {
+    if (points.length === 0) return [];
+    let s = 90, w = 180, n = -90, e = -180;
+    for (const p of points) {
+      s = Math.min(s, p.lat);
+      n = Math.max(n, p.lat);
+      w = Math.min(w, p.lng);
+      e = Math.max(e, p.lng);
     }
-
-    body.innerHTML = '';
-    for (const d of draftsOnly) {
-      const card = document.createElement('div');
-      card.className = 'card';
-      const opts = (Object.keys(POI_META) as PoiCategory[])
-        .map(
-          (k) =>
-            `<option value="${k}" ${k === d.category ? 'selected' : ''}>${POI_META[k].icon} ${POI_META[k].label}</option>`
-        )
-        .join('');
-      card.innerHTML = `
-        <div class="hint">${new Date(d.createdAt).toLocaleString('it-IT')} · ${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}</div>
-        <select data-cat="${d.id}">${opts}</select>
-        <textarea rows="2" placeholder="Descrizione (es. fontanella acqua fresca, rampa comoda, buca pericolosa...)" data-note="${d.id}">${escapeHtml(d.note)}</textarea>
-        <div class="btn-row">
-          <button class="btn-secondary" data-move="${d.id}">Sposta pin</button>
-          <button class="btn-secondary" data-save="${d.id}">Salva bozza</button>
-          <button class="btn-primary" data-pub="${d.id}">Pubblica</button>
-          <button class="btn-danger" data-del="${d.id}">Elimina</button>
-        </div>
-      `;
-      const catSel = card.querySelector(`[data-cat="${d.id}"]`) as HTMLSelectElement;
-      const noteInp = card.querySelector(`[data-note="${d.id}"]`) as HTMLTextAreaElement;
-
-      card.querySelector(`[data-move="${d.id}"]`)!.addEventListener('click', () => {
-        this.repositioningDraftId = d.id;
-        document.getElementById('sheet')!.classList.add('hidden');
-        this.mapView.centerOn({ lat: d.lat, lng: d.lng }, 17.5);
-        this.toast('Tocca la mappa nel punto esatto del POI.');
-      });
-
-      card.querySelector(`[data-save="${d.id}"]`)!.addEventListener('click', async () => {
-        d.category = catSel.value as PoiCategory;
-        d.note = noteInp.value.trim();
-        d.updatedAt = Date.now();
-        await localStore.savePoiDraft(d);
-        this.mapView.setDraftPois(this.drafts);
-        this.toast('Bozza aggiornata');
-      });
-
-      card.querySelector(`[data-pub="${d.id}"]`)!.addEventListener('click', async () => {
-        const desc = noteInp.value.trim() || POI_META[catSel.value as PoiCategory].label;
-        if (desc.length < 3) {
-          this.toast('Aggiungi una breve descrizione (min 3 caratteri).');
-          return;
-        }
-        try {
-          const published = await this.sync.publishPoi({
-            lat: d.lat,
-            lng: d.lng,
-            category: catSel.value as PoiCategory,
-            description: desc,
-          });
-          d.category = catSel.value as PoiCategory;
-          d.note = desc;
-          d.status = 'published';
-          d.remoteId = published.id;
-          d.updatedAt = Date.now();
-          await localStore.savePoiDraft(d);
-          this.communityPois.push(published);
-          this.mapView.setCommunityPois(this.communityPois);
-          this.mapView.setDraftPois(this.drafts);
-          this.updateDraftsBadge();
-          this.renderSheetContent();
-          this.toast(
-            this.sync.mode === 'remote'
-              ? 'POI pubblicato sulla mappa condivisa!'
-              : 'Salvato localmente (configura API Cloudflare nel Profilo per condividerlo).'
-          );
-        } catch (err) {
-          this.toast(err instanceof Error ? err.message : 'Errore pubblicazione POI');
-        }
-      });
-
-      card.querySelector(`[data-del="${d.id}"]`)!.addEventListener('click', async () => {
-        await localStore.deletePoiDraft(d.id);
-        this.drafts = this.drafts.filter((x) => x.id !== d.id);
-        this.mapView.setDraftPois(this.drafts);
-        this.updateDraftsBadge();
-        this.renderSheetContent();
-      });
-
-      body.appendChild(card);
+    const pad = 0.002; // ~200 m
+    try {
+      return await this.sync.fetchPheromones(
+        { south: s - pad, west: w - pad, north: n + pad, east: e + pad },
+        PHEROMONE_H3_RES
+      );
+    } catch {
+      return [];
     }
   }
+
+  // ── Feromoni sulla mappa (caricati per zona e livello di zoom) ──
+
+  private async loadPheromonesFor(vp: MapViewport, force = false): Promise<void> {
+    if (vp.zoom < 9) {
+      this.mapView.setPheromones([]);
+      this.lastPheroFetch = null;
+      return;
+    }
+    const res: PheromoneResolution = vp.zoom >= FINE_PHEROMONE_MIN_ZOOM ? PHEROMONE_H3_RES : PHEROMONE_COARSE_RES;
+    const last = this.lastPheroFetch;
+    const fresh = last && Date.now() - last.at < 120_000;
+    if (!force && fresh && last.res === res && bboxContains(last.bbox, vp)) return;
+
+    // Si scarica un'area più ampia della vista per non riscaricare a ogni piccolo spostamento
+    const padLat = (vp.north - vp.south) * 0.4;
+    const padLng = (vp.east - vp.west) * 0.4;
+    const bbox: BBox = {
+      south: vp.south - padLat,
+      north: vp.north + padLat,
+      west: vp.west - padLng,
+      east: vp.east + padLng,
+    };
+    try {
+      const cells = await this.sync.fetchPheromones(bbox, res);
+      this.lastPheroFetch = { bbox, res, at: Date.now() };
+      this.mapView.setPheromones(cells);
+    } catch (err) {
+      console.warn('Feromoni non caricati:', err);
+    }
+  }
+
+  private refreshPheromones(): void {
+    void this.loadPheromonesFor(this.mapView.getViewport(), true);
+  }
+
+  // ── Uscite (registrazioni + bozze POI) ──
+
+  private renderRidesSheet(body: HTMLElement): void {
+    body.innerHTML = '';
+
+    const toReview = this.rides.filter((r) => r.status === 'review');
+    const pending = this.rides.filter((r) => r.status === 'pending');
+    const draftsOnly = this.drafts.filter((d) => d.status === 'draft');
+
+    if (toReview.length) {
+      body.appendChild(sectionTitle('Da decidere'));
+      for (const r of toReview) body.appendChild(this.rideReviewCard(r));
+    }
+
+    if (pending.length) {
+      body.appendChild(sectionTitle('In attesa di invio'));
+      const card = document.createElement('div');
+      card.className = 'card';
+      const cells = pending.reduce((n, r) => n + (r.pendingCells?.length || 0), 0);
+      card.innerHTML = `
+        <div class="hint">${pending.length} uscit${pending.length === 1 ? 'a' : 'e'} · ${cells} celle da inviare. Riprovo da solo quando torna la rete.</div>
+        <div class="btn-row"><button class="btn-primary" id="btn-retry-uploads">Invia ora</button></div>`;
+      card.querySelector('#btn-retry-uploads')!.addEventListener('click', () => void this.processPendingUploads(true));
+      body.appendChild(card);
+    }
+
+    if (draftsOnly.length) {
+      body.appendChild(sectionTitle('Punti segnalati da completare'));
+      for (const d of draftsOnly) body.appendChild(this.draftCard(d));
+    }
+
+    body.appendChild(sectionTitle('Storico'));
+    const history = this.rides.filter((r) => r.status !== 'review');
+    if (history.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'hint';
+      p.innerHTML =
+        'Nessuna uscita ancora. Premi <strong>Pedala</strong> per registrare: la traccia resta sul telefono finché non decidi tu di depositarla come feromone.';
+      body.appendChild(p);
+    }
+    for (const r of history.slice(0, 60)) body.appendChild(this.rideHistoryRow(r));
+
+    const imp = document.createElement('div');
+    imp.className = 'card';
+    imp.innerHTML = `
+      <label class="field">
+        <span>Importa una traccia GPX (es. dal ciclocomputer)</span>
+        <input id="inp-gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
+      </label>`;
+    imp.querySelector('#inp-gpx-file')!.addEventListener('change', (e) => void this.importGpx(e.target as HTMLInputElement));
+    body.appendChild(imp);
+  }
+
+  private rideReviewCard(r: RideRecord): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'card ride-review';
+    const avg = r.movingTimeSec > 0 ? (r.distanceM / r.movingTimeSec) * 3.6 : 0;
+    card.innerHTML = `
+      <strong>${escapeHtml(rideTitle(r))}</strong>
+      <div class="route-meta">
+        <span>📏 ${formatDistance(r.distanceM)}</span>
+        <span>⏱️ ${formatDuration(r.movingTimeSec)}</span>
+        <span>🚴 ${avg.toFixed(1)} km/h</span>
+      </div>
+      <div class="hint">Com'era il percorso? La valutazione pesa il feromone depositato.</div>
+      <div class="chip-row">
+        ${([0.5, 1, 1.5] as RideQuality[])
+          .map((q) => `<button class="chip ${r.quality === q ? 'active' : ''}" data-q="${q}">${QUALITY_LABELS[q]}</button>`)
+          .join('')}
+      </div>
+      <div class="btn-row">
+        <button class="btn-primary" data-act="deposit">Deposita feromoni</button>
+        <button class="btn-secondary" data-act="private">Tieni privata</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn-secondary" data-act="show">Vedi sulla mappa</button>
+        <button class="btn-secondary" data-act="gpx">GPX</button>
+        <button class="btn-danger" data-act="delete">Elimina</button>
+      </div>`;
+    card.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((b) =>
+      b.addEventListener('click', async () => {
+        r.quality = Number(b.dataset.q) as RideQuality;
+        await localStore.saveRide(r);
+        this.renderSheetContent();
+      })
+    );
+    card.querySelector('[data-act="deposit"]')!.addEventListener('click', () => void this.depositRide(r));
+    card.querySelector('[data-act="private"]')!.addEventListener('click', async () => {
+      r.status = 'private';
+      await localStore.saveRide(r);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+      this.toast('Uscita tenuta privata: resta solo su questo telefono.');
+    });
+    this.bindRideCommon(card, r);
+    return card;
+  }
+
+  private rideHistoryRow(r: RideRecord): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'card ride-row';
+    const extra =
+      r.status === 'deposited' && r.depositedCells
+        ? ` · ${r.depositedCells} celle${r.pioneerCells ? `, ${r.pioneerCells} pioniere` : ''}`
+        : '';
+    row.innerHTML = `
+      <div class="ride-row-head">
+        <strong>${escapeHtml(rideTitle(r))}</strong>
+        <span class="status status-${r.status}">${STATUS_LABELS[r.status]}</span>
+      </div>
+      <div class="hint">${formatDistance(r.distanceM)} · ${formatDuration(r.movingTimeSec)}${extra}</div>
+      <div class="btn-row">
+        <button class="btn-secondary" data-act="show">Vedi</button>
+        <button class="btn-secondary" data-act="gpx">GPX</button>
+        ${r.status === 'private' ? '<button class="btn-secondary" data-act="review">Deposita…</button>' : ''}
+        <button class="btn-danger" data-act="delete">Elimina</button>
+      </div>`;
+    row.querySelector('[data-act="review"]')?.addEventListener('click', async () => {
+      r.status = 'review';
+      await localStore.saveRide(r);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+    });
+    this.bindRideCommon(row, r);
+    return row;
+  }
+
+  private bindRideCommon(el: HTMLElement, r: RideRecord): void {
+    el.querySelector('[data-act="show"]')!.addEventListener('click', () => {
+      this.mapView.setRecordedTrack(r.points);
+      this.mapView.fitPoints(r.points);
+      document.getElementById('sheet')!.classList.add('hidden');
+    });
+    el.querySelector('[data-act="gpx"]')!.addEventListener('click', () => {
+      const d = new Date(r.startedAt);
+      const stamp = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`;
+      downloadTextFile(`cicloants-uscita-${stamp}.gpx`, trackToGpx(rideTitle(r), r.points));
+      this.toast('Traccia completa esportata (contiene anche partenza e arrivo: condividila con attenzione).');
+    });
+    el.querySelector('[data-act="delete"]')!.addEventListener('click', async () => {
+      const note =
+        r.status === 'deposited'
+          ? '\nI feromoni già depositati restano sulla mappa comune (sono anonimi e non collegabili a te).'
+          : '';
+      if (!confirm(`Eliminare questa uscita dal telefono?${note}`)) return;
+      await localStore.deleteRide(r.id);
+      this.rides = this.rides.filter((x) => x.id !== r.id);
+      this.mapView.setRecordedTrack([]);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+    });
+  }
+
+  private draftCard(d: PoiDraft): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const opts = (Object.keys(POI_META) as PoiCategory[])
+      .map((k) => `<option value="${k}" ${k === d.category ? 'selected' : ''}>${POI_META[k].icon} ${POI_META[k].label}</option>`)
+      .join('');
+    card.innerHTML = `
+      <div class="hint">${new Date(d.createdAt).toLocaleString('it-IT')} · ${d.lat.toFixed(5)}, ${d.lng.toFixed(5)}</div>
+      <select data-cat>${opts}</select>
+      <textarea rows="2" placeholder="Descrizione (es. fontanella, rampa comoda, buca pericolosa...)" data-note>${escapeHtml(d.note)}</textarea>
+      <div class="btn-row">
+        <button class="btn-secondary" data-move>Sposta pin</button>
+        <button class="btn-secondary" data-save>Salva bozza</button>
+        <button class="btn-primary" data-pub>Pubblica</button>
+        <button class="btn-danger" data-del>Elimina</button>
+      </div>
+    `;
+    const catSel = card.querySelector('[data-cat]') as HTMLSelectElement;
+    const noteInp = card.querySelector('[data-note]') as HTMLTextAreaElement;
+
+    card.querySelector('[data-move]')!.addEventListener('click', () => {
+      this.repositioningDraftId = d.id;
+      document.getElementById('sheet')!.classList.add('hidden');
+      this.mapView.centerOn({ lat: d.lat, lng: d.lng }, 17.5);
+      this.toast('Tocca la mappa nel punto esatto del POI.');
+    });
+
+    card.querySelector('[data-save]')!.addEventListener('click', async () => {
+      d.category = catSel.value as PoiCategory;
+      d.note = noteInp.value.trim();
+      d.updatedAt = Date.now();
+      await localStore.savePoiDraft(d);
+      this.mapView.setDraftPois(this.drafts);
+      this.toast('Bozza aggiornata');
+    });
+
+    card.querySelector('[data-pub]')!.addEventListener('click', async () => {
+      const desc = noteInp.value.trim() || POI_META[catSel.value as PoiCategory].label;
+      if (desc.length < 3) {
+        this.toast('Aggiungi una breve descrizione (min 3 caratteri).');
+        return;
+      }
+      try {
+        const published = await this.sync.publishPoi({
+          lat: d.lat,
+          lng: d.lng,
+          category: catSel.value as PoiCategory,
+          description: desc,
+        });
+        d.category = catSel.value as PoiCategory;
+        d.note = desc;
+        d.status = 'published';
+        d.remoteId = published.id;
+        d.updatedAt = Date.now();
+        await localStore.savePoiDraft(d);
+        this.communityPois.push(published);
+        this.mapView.setCommunityPois(this.communityPois);
+        this.mapView.setDraftPois(this.drafts);
+        this.updateRidesBadge();
+        this.renderSheetContent();
+        this.toast(
+          this.sync.mode === 'remote'
+            ? 'POI pubblicato sulla mappa condivisa!'
+            : 'Salvato localmente (configura l’API nel Profilo per condividerlo).'
+        );
+      } catch (err) {
+        this.toast(err instanceof Error ? err.message : 'Errore pubblicazione POI');
+      }
+    });
+
+    card.querySelector('[data-del]')!.addEventListener('click', async () => {
+      await localStore.deletePoiDraft(d.id);
+      this.drafts = this.drafts.filter((x) => x.id !== d.id);
+      this.mapView.setDraftPois(this.drafts);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+    });
+    return card;
+  }
+
+  private async importGpx(input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const points = parseGpxTrackPoints(await file.text());
+      if (points.length < 3) {
+        this.toast('File GPX non valido o con troppi pochi punti.');
+        return;
+      }
+      const stats = trackStats(points);
+      const ride: RideRecord = {
+        id: crypto.randomUUID(),
+        startedAt: points[0].ts,
+        endedAt: points[points.length - 1].ts,
+        points,
+        distanceM: stats.distanceM,
+        movingTimeSec: stats.movingTimeSec,
+        status: 'review',
+        quality: 1,
+        source: 'gpx',
+        label: file.name.replace(/\.gpx$/i, ''),
+      };
+      await localStore.saveRide(ride);
+      this.rides.unshift(ride);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+      this.mapView.setRecordedTrack(points);
+      this.toast('Traccia importata: decidi se depositarla come feromone.');
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'Errore lettura GPX');
+    } finally {
+      input.value = '';
+    }
+  }
+
+  // ── Deposito feromoni: coda resiliente a blocchi ──
+
+  private async depositRide(r: RideRecord): Promise<void> {
+    const cells = trackToAnonymizedCells(cleanTrack(r.points), this.settings.endpointTrimMeters);
+    if (cells.length === 0) {
+      r.status = 'too_short';
+      await localStore.saveRide(r);
+      this.updateRidesBadge();
+      this.renderSheetContent();
+      this.toast(`Uscita troppo corta dopo il taglio privacy (${this.settings.endpointTrimMeters} m a inizio e fine).`);
+      return;
+    }
+    r.status = 'pending';
+    r.pendingCells = cells;
+    r.depositedCells = 0;
+    r.pioneerCells = 0;
+    await localStore.saveRide(r);
+    this.updateRidesBadge();
+    this.renderSheetContent();
+    await this.processPendingUploads(true);
+  }
+
+  private async processPendingUploads(verbose = false): Promise<void> {
+    if (this.uploading) return;
+    const queue = this.rides.filter((r) => r.status === 'pending' && r.pendingCells?.length);
+    if (queue.length === 0) return;
+    this.uploading = true;
+    let totalCells = 0;
+    let totalPioneer = 0;
+    try {
+      for (const r of queue) {
+        while (r.pendingCells && r.pendingCells.length > 0) {
+          const chunk = r.pendingCells.slice(0, PHEROMONE_UPLOAD_CHUNK);
+          const res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0);
+          r.pendingCells = r.pendingCells.slice(chunk.length);
+          r.depositedCells = (r.depositedCells || 0) + res.accepted;
+          r.pioneerCells = (r.pioneerCells || 0) + res.pioneer;
+          totalCells += res.accepted;
+          totalPioneer += res.pioneer;
+          if (r.pendingCells.length === 0) {
+            r.status = 'deposited';
+            delete r.pendingCells;
+          }
+          await localStore.saveRide(r);
+        }
+      }
+      if (totalCells > 0) {
+        this.toast(
+          `🐜 Depositate ${totalCells} celle di feromone${totalPioneer ? ` (${totalPioneer} pioniere: nessuno era mai passato di lì!)` : ''}.`,
+          5000
+        );
+      }
+    } catch (err) {
+      if (verbose) {
+        this.toast(`Invio rimandato: riprovo quando torna la rete (${err instanceof Error ? err.message : 'errore'}).`, 5000);
+      }
+    } finally {
+      this.uploading = false;
+      this.updateRidesBadge();
+      if (this.activeTab === 'rides') this.renderSheetContent();
+      if (totalCells > 0) this.refreshPheromones();
+    }
+  }
+
+  // ── Formicaio: statistiche personali + classifica (separato dalle funzioni di guida) ──
+
+  private async renderColonySheet(body: HTMLElement): Promise<void> {
+    const mine = this.rides.filter((r) => r.status !== 'review');
+    const deposited = this.rides.filter((r) => r.status === 'deposited');
+    const totKm = mine.reduce((n, r) => n + r.distanceM, 0) / 1000;
+    const totSec = mine.reduce((n, r) => n + r.movingTimeSec, 0);
+    const pioneer = deposited.reduce((n, r) => n + (r.pioneerCells || 0), 0);
+
+    body.innerHTML = `
+      <div class="card">
+        <strong>Le tue statistiche</strong>
+        <div class="stat-grid">
+          <div><b>${totKm.toFixed(1)}</b><small>km registrati</small></div>
+          <div><b>${mine.length}</b><small>uscite</small></div>
+          <div><b>${formatDuration(totSec)}</b><small>in sella</small></div>
+          <div><b>${pioneer}</b><small>celle pioniere</small></div>
+        </div>
+        <div class="hint">Calcolate sul telefono dalle tue uscite. In classifica contano solo quelle depositate.</div>
+      </div>
+      <div class="card">
+        <div class="ride-row-head">
+          <strong>Classifica formiche cicliste</strong>
+          <div class="chip-row">
+            <button class="chip ${this.leaderboardPeriod === 'all' ? 'active' : ''}" data-period="all">Sempre</button>
+            <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Questo mese</button>
+          </div>
+        </div>
+        <div id="leaderboard-box" class="hint">Caricamento…</div>
+      </div>
+      <div class="card">
+        <strong>Il tuo nome in classifica</strong>
+        <div class="search-row">
+          <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
+          <button id="btn-save-alias" class="btn-secondary">Salva</button>
+        </div>
+        <div class="hint">Solo uno pseudonimo: nessun dato personale. Il server conosce di te solo i totali (km, uscite, celle).</div>
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLButtonElement>('[data-period]').forEach((b) =>
+      b.addEventListener('click', () => {
+        this.leaderboardPeriod = b.dataset.period as 'all' | 'month';
+        this.renderSheetContent();
+      })
+    );
+    body.querySelector('#btn-save-alias')!.addEventListener('click', () => void this.saveAlias());
+
+    const box = body.querySelector('#leaderboard-box') as HTMLElement;
+    if (this.sync.mode !== 'remote') {
+      box.textContent = 'La classifica è disponibile quando il backend condiviso è collegato (Profilo).';
+      return;
+    }
+    try {
+      const lb = await this.sync.fetchLeaderboard(this.leaderboardPeriod);
+      if (this.activeTab !== 'colony') return;
+      box.classList.remove('hint');
+      box.innerHTML = renderLeaderboard(lb);
+    } catch (err) {
+      box.textContent = err instanceof Error ? err.message : 'Classifica non disponibile';
+    }
+  }
+
+  private async saveAlias(): Promise<void> {
+    const alias = (document.getElementById('inp-alias') as HTMLInputElement).value.trim();
+    if (alias.length < 3) {
+      this.toast('Almeno 3 caratteri.');
+      return;
+    }
+    try {
+      const saved = await this.sync.setAlias(alias);
+      this.identity = { ...this.identity, alias: saved };
+      await localStore.saveIdentity(this.identity);
+      this.toast(`Ora in classifica sei "${saved}".`);
+      this.renderSheetContent();
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'Pseudonimo non salvato');
+    }
+  }
+
+  // ── Come funziona ──
+
+  private renderInfoSheet(body: HTMLElement): void {
+    body.innerHTML = `<article class="md">${renderMarkdown(teoriaMd)}</article>
+      <p class="hint">Questo testo è anche su GitHub: <a href="https://github.com/barfly83/cicloants-v2/blob/main/docs/teoria.md" target="_blank" rel="noopener">docs/teoria.md</a>.</p>`;
+  }
+
+  // ── Profilo ──
 
   private renderProfileSheet(body: HTMLElement): void {
     body.innerHTML = `
       <div class="card">
         <strong>Identità anonima (zero dati personali)</strong>
-        <div class="hint">Pseudonimo: <strong>${escapeHtml(this.identity.alias)}</strong></div>
+        <div class="hint">Pseudonimo: <strong>${escapeHtml(this.identity.alias)}</strong> (si cambia dal Formicaio)</div>
         <div class="hint">Impronta pubblica: <code>${this.identity.publicKeyHash.slice(0, 20)}…</code></div>
         <p class="hint">Nessuna email, nessuna password, nessun dato personale inviato al server. La chiave privata ECDSA P-256 resta solo su questo dispositivo.</p>
         <div class="btn-row">
@@ -598,21 +1047,22 @@ export class AppController {
       <div class="card">
         <strong>Privacy tracce & Backend</strong>
         <label class="field">
-          <span>Troncamento inizio/fine traccia (metri): <strong id="trim-val">${this.settings.endpointTrimMeters} m</strong></span>
+          <span>Taglio inizio/fine traccia (metri): <strong id="trim-val">${this.settings.endpointTrimMeters} m</strong></span>
           <input id="inp-trim" type="range" min="100" max="800" step="50" value="${this.settings.endpointTrimMeters}" />
         </label>
         <label class="field">
-          <span>URL API Cloudflare Worker (vuoto = modalità locale)</span>
+          <span>URL API (vuoto = solo su questo telefono)</span>
           <input id="inp-api" type="url" placeholder="https://cicloants-api.tuodominio.workers.dev" value="${escapeAttr(this.settings.apiBaseUrl)}" />
         </label>
         <label class="field-inline">
           <input id="inp-voice" type="checkbox" ${this.settings.voiceEnabled ? 'checked' : ''} style="width:auto" />
-          <span>Guida vocale di svolta (con audio ducking radio)</span>
+          <span>Guida vocale di svolta (abbassa la radio mentre parla)</span>
         </label>
       </div>
 
       <div class="card">
         <strong>Contatto SOS (salvato solo in locale)</strong>
+        <p class="hint">Ciclistə subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
         <label class="field">
           <span>Nome</span>
           <input id="inp-sos-name" type="text" value="${escapeAttr(this.settings.emergencyLabel)}" />
@@ -625,16 +1075,22 @@ export class AppController {
       </div>
 
       <div class="card">
-        <strong>Dati locali, GPX & Test heatmap</strong>
-        <div class="hint">Celle feromone salvate: <strong>${this.pheromoneCells.length}</strong> · Bozze locali: <strong>${this.drafts.filter((d) => d.status === 'draft').length}</strong></div>
-        <label class="field">
-          <span>Importa traccia GPX (deposita feromoni anonimi tagliando inizio/fine)</span>
-          <input id="inp-gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
-        </label>
+        <strong>Registrazione in background</strong>
+        <p class="hint">${
+          isNativeApp()
+            ? 'Stai usando l’app Android: la registrazione continua anche a schermo spento (notifica “CicloAnts sta registrando”). Se il telefono la interrompe, togli CicloAnts dall’ottimizzazione batteria.'
+            : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android dalla pagina delle release su GitHub.'
+        }</p>
+        ${isNativeApp() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
+      </div>
+
+      <div class="card">
+        <strong>Dati sul telefono</strong>
+        <div class="hint">Uscite salvate: <strong>${this.rides.length}</strong> · Bozze POI: <strong>${this.drafts.filter((d) => d.status === 'draft').length}</strong></div>
         <div class="btn-row">
-          <button id="btn-seed-demo" class="btn-secondary">Popola demo Roma</button>
-          <button id="btn-clear-phero" class="btn-danger">Svuota celle locali</button>
+          <button id="btn-clear-phero" class="btn-danger">Svuota cache feromoni</button>
         </div>
+        <p class="hint">La cache contiene le celle già scaricate per vederle anche senza rete: svuotarla non cancella nulla dal server.</p>
       </div>
     `;
 
@@ -684,81 +1140,126 @@ export class AppController {
       this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
       this.updateSyncBadge();
       this.toast('Impostazioni salvate');
-      if (this.sync.mode === 'remote') {
-        void this.refreshRemoteData();
-      }
-    });
-
-    document.getElementById('inp-gpx-file')!.addEventListener('change', async (e) => {
-      const input = e.target as HTMLInputElement;
-      const file = input.files?.[0];
-      if (!file) return;
-      try {
-        const xml = await file.text();
-        const pts = parseGpxTrack(xml);
-        if (pts.length < 3) {
-          this.toast('File GPX non valido o con troppi pochi punti.');
-          return;
-        }
-        await this.depositTrackPheromones(pts);
-        this.renderSheetContent();
-      } catch (err) {
-        this.toast(err instanceof Error ? err.message : 'Errore lettura GPX');
-      } finally {
-        input.value = '';
-      }
-    });
-
-    document.getElementById('btn-seed-demo')!.addEventListener('click', async () => {
-      const demo = buildDemoRoute();
-      // Passa trimMeters=0 solo per il seed demo così la heatmap appare subito lungo tutto il percorso
-      const cells = trackToAnonymizedCells(demo.coordinates, 0);
-      await localStore.depositLocalCells(cells, 2.5);
-      this.pheromoneCells = await localStore.getPheromoneCells();
-      this.mapView.setPheromones(this.pheromoneCells);
-      this.mapView.fitRoute(demo);
-      this.renderSheetContent();
-      this.toast(`Caricate ${cells.length} celle demo su Roma (solo locali).`);
+      this.refreshPheromones();
+      void this.processPendingUploads();
     });
 
     document.getElementById('btn-clear-phero')!.addEventListener('click', async () => {
-      if (!confirm('Svuotare tutte le celle feromone locali sul dispositivo?')) return;
+      if (!confirm('Svuotare la cache dei feromoni su questo telefono?')) return;
       await localStore.clearPheromoneCells();
-      this.pheromoneCells = [];
-      this.mapView.setPheromones([]);
-      this.renderSheetContent();
-      this.toast('Celle feromone locali rimosse.');
+      this.refreshPheromones();
+      this.toast('Cache feromoni svuotata.');
     });
   }
 
-  private enterRideMode(simulate: boolean): void {
+  // ───────────────────────────── Pedala / registrazione ─────────────────────────────
+
+  private async enterRideMode(resume?: ActiveRide): Promise<void> {
+    if (this.inRideMode) return;
     this.inRideMode = true;
     document.getElementById('app')!.classList.add('in-ride');
     document.getElementById('sheet')!.classList.add('hidden');
     document.getElementById('tab-bar')!.classList.add('hidden');
     document.getElementById('top-bar')!.classList.add('hidden');
+    document.getElementById('map-legend')!.classList.add('hidden');
     document.getElementById('nav-banner')!.classList.remove('hidden');
     document.getElementById('ride-controls')!.classList.remove('hidden');
 
-    const route = this.selectedRoute;
-    const startPos = simulate && route ? route.coordinates[0] : this.navigator.getLastPosition();
-    this.mapView.setMode('ride', startPos, this.navigator.getLastHeading());
+    document.getElementById('nav-banner')!.classList.toggle('free-ride', !this.selectedRoute);
+    if (!this.selectedRoute) {
+      document.getElementById('nav-arrow')!.textContent = '🐜';
+      document.getElementById('nav-turn-dist')!.textContent = 'Uscita libera';
+      document.getElementById('nav-instruction')!.textContent = 'Registro la traccia: pedala dove ti trovi meglio';
+    }
 
-    if (simulate && route) {
-      void this.navigator.startSimulation(route);
-      this.toast('Simulazione 3D attiva (Colosseo → Trastevere)');
-    } else {
-      void this.navigator.startGps(route);
-      this.toast('Modalità manubrio attiva — schermo mantenuto acceso');
+    this.rideStartedAt = resume?.startedAt ?? Date.now();
+    this.recordedCount = 0;
+    this.recordedM = 0;
+    this.lastPausedState = resume?.paused ?? false;
+    this.updatePauseButton(this.lastPausedState);
+    if (resume) this.onTrackChange(resume.points, resume.paused, true);
+
+    await localStore.saveActiveRide({
+      startedAt: this.rideStartedAt,
+      points: resume?.points ?? [],
+      paused: resume?.paused ?? false,
+    });
+
+    const here = this.navigator.getLastPosition();
+    this.mapView.setMode('ride', here ?? undefined, this.navigator.getLastHeading());
+    void this.navigator.startGps(this.selectedRoute, resume?.points ?? [], resume?.paused ?? false);
+    this.toast(
+      isNativeApp()
+        ? 'Registrazione avviata: continua anche a schermo spento.'
+        : 'Registrazione avviata: tieni lo schermo acceso (nel browser il GPS si ferma a schermo spento).'
+    );
+  }
+
+  /** Aggiorna km registrati e salva la registrazione in corso (throttling). */
+  private onTrackChange(track: TrackPoint[], paused: boolean, forceSave = false): void {
+    for (let i = Math.max(1, this.recordedCount); i < track.length; i++) {
+      if (!track[i].segmentStart) this.recordedM += haversineM(track[i - 1], track[i]);
+    }
+    this.recordedCount = track.length;
+
+    const now = Date.now();
+    const pausedChanged = paused !== this.lastPausedState;
+    this.lastPausedState = paused;
+    if (forceSave || pausedChanged || document.visibilityState === 'hidden' || now - this.lastActiveSaveMs > ACTIVE_RIDE_SAVE_MS) {
+      this.lastActiveSaveMs = now;
+      void localStore.saveActiveRide({ startedAt: this.rideStartedAt, points: track, paused });
     }
   }
 
-  private async exitRideMode(saveTrack: boolean): Promise<void> {
+  private togglePause(): void {
+    if (this.navigator.isPaused()) {
+      this.navigator.resume();
+      this.updatePauseButton(false);
+      this.toast('Registrazione ripresa');
+    } else {
+      this.navigator.pause();
+      this.updatePauseButton(true);
+      this.toast('In pausa: la traccia non viene registrata');
+    }
+  }
+
+  private updatePauseButton(paused: boolean): void {
+    const btn = document.getElementById('btn-pause-ride')!;
+    // Icone SVG: i glifi ⏸/▶ non sono presenti in tutti i font di sistema
+    btn.innerHTML = paused
+      ? '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="5" height="16" rx="1" fill="currentColor"/></svg>';
+    btn.title = paused ? 'Riprendi registrazione' : 'Pausa registrazione';
+    btn.classList.toggle('is-paused', paused);
+  }
+
+  /** Stop a doppio tocco: un urto sul manubrio non deve chiudere l'uscita. */
+  private handleStopTap(): void {
+    const btn = document.getElementById('btn-stop-ride')!;
+    if (Date.now() < this.stopArmedUntil) {
+      this.stopArmedUntil = 0;
+      btn.classList.remove('armed');
+      btn.textContent = 'Stop';
+      void this.exitRideMode();
+      return;
+    }
+    this.stopArmedUntil = Date.now() + 3000;
+    btn.classList.add('armed');
+    btn.textContent = 'Fine?';
+    navigator.vibrate?.(60);
+    window.setTimeout(() => {
+      if (Date.now() >= this.stopArmedUntil) {
+        btn.classList.remove('armed');
+        btn.textContent = 'Stop';
+      }
+    }, 3100);
+  }
+
+  private async exitRideMode(): Promise<void> {
     const track = this.navigator.getTrack();
     this.navigator.stop();
     this.inRideMode = false;
     document.getElementById('app')!.classList.remove('in-ride');
-
     document.getElementById('nav-banner')!.classList.add('hidden');
     document.getElementById('offroute-pill')!.classList.add('hidden');
     document.getElementById('ride-controls')!.classList.add('hidden');
@@ -766,36 +1267,69 @@ export class AppController {
     document.getElementById('quick-poi-strip')!.classList.add('hidden');
     document.getElementById('tab-bar')!.classList.remove('hidden');
     document.getElementById('top-bar')!.classList.remove('hidden');
+    document.getElementById('map-legend')!.classList.remove('hidden');
     this.mapView.setMode('planning');
 
-    if (saveTrack && track.length >= 4) {
-      await this.depositTrackPheromones(track);
+    const ride = await this.saveRideForReview(track, this.rideStartedAt);
+    await localStore.clearActiveRide();
+    if (ride) {
+      this.mapView.setRecordedTrack(ride.points);
+      this.openSheet('rides');
+    } else {
+      this.mapView.setRecordedTrack([]);
+      this.toast('Nessun punto GPS registrato.');
+      this.openSheet('plan');
     }
-    this.openSheet('plan');
   }
 
-  private async depositTrackPheromones(track: LatLng[]): Promise<void> {
-    const cells = trackToAnonymizedCells(track, this.settings.endpointTrimMeters);
-    if (cells.length === 0) {
-      this.toast(`Traccia troppo breve dopo il taglio privacy (${this.settings.endpointTrimMeters} m inizio/fine).`);
+  private async saveRideForReview(track: TrackPoint[], startedAt: number): Promise<RideRecord | null> {
+    if (track.length < 2) return null;
+    const stats = trackStats(track);
+    const ride: RideRecord = {
+      id: crypto.randomUUID(),
+      startedAt: track[0]?.ts ?? startedAt,
+      endedAt: track[track.length - 1].ts,
+      points: track,
+      distanceM: stats.distanceM,
+      movingTimeSec: stats.movingTimeSec,
+      status: 'review',
+      quality: 1,
+      source: 'gps',
+    };
+    await localStore.saveRide(ride);
+    this.rides.unshift(ride);
+    this.updateRidesBadge();
+    return ride;
+  }
+
+  /** All'avvio: c'è una registrazione rimasta a metà (crash, browser chiuso, batteria)? */
+  private async checkInterruptedRide(): Promise<void> {
+    const active = await localStore.getActiveRide();
+    if (!active) return;
+    if (active.points.length === 0) {
+      await localStore.clearActiveRide();
       return;
     }
-    try {
-      const res = await this.sync.submitPheromoneCells(cells, 1);
-      this.pheromoneCells = await localStore.getPheromoneCells();
-      this.mapView.setPheromones(this.pheromoneCells);
-      this.toast(`Depositate ${res.accepted} celle feromone anonime (inizio/fine tagliati).`);
-    } catch (err) {
-      // Salvataggio comunque garantito in locale
-      await localStore.depositLocalCells(cells, 1);
-      this.pheromoneCells = await localStore.getPheromoneCells();
-      this.mapView.setPheromones(this.pheromoneCells);
-      this.toast(err instanceof Error ? `Salvato in locale (${err.message})` : 'Feromoni salvati in locale');
+    const km = trackStats(active.points).distanceM;
+    const when = new Date(active.startedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+    const resume = confirm(
+      `Hai una registrazione interrotta (${formatDistance(km)}, iniziata ${when}).\n\nOK = riprendi la registrazione\nAnnulla = chiudila e salvala tra le uscite`
+    );
+    if (resume) {
+      await this.enterRideMode(active);
+    } else {
+      await this.saveRideForReview(active.points, active.startedAt);
+      await localStore.clearActiveRide();
+      this.toast('Uscita salvata: la trovi in “Uscite”.');
     }
   }
 
   private async dropQuickPoi(category: PoiCategory): Promise<void> {
     const pos = this.navigator.getLastPosition();
+    if (!pos) {
+      this.toast('Aspetto il primo segnale GPS…');
+      return;
+    }
     const draft: PoiDraft = {
       id: crypto.randomUUID(),
       lat: pos.lat,
@@ -810,26 +1344,39 @@ export class AppController {
     await localStore.savePoiDraft(draft);
     this.drafts.unshift(draft);
     this.mapView.setDraftPois(this.drafts);
-    this.updateDraftsBadge();
+    this.updateRidesBadge();
 
     navigator.vibrate?.([80, 40, 80]);
     this.playShortBeep(880, 120);
-    this.toast(`${POI_META[category].icon} Bozza salvata! Completala in "Bozze" quando scendi.`);
+    this.toast(`${POI_META[category].icon} Segnalazione salvata! Completala in “Uscite” quando scendi.`);
   }
 
+  // ───────────────────────────── SOS ─────────────────────────────
+
   private openSosModal(): void {
-    const pos = this.navigator.getLastPosition();
-    const plusCode = encodePlusCode(pos.lat, pos.lng);
-    document.getElementById('sos-pluscode')!.textContent = plusCode;
-    document.getElementById('sos-latlng')!.textContent = `${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}`;
+    const fill = (pos: LatLng | null) => {
+      if (!pos) {
+        document.getElementById('sos-pluscode')!.textContent = '—';
+        document.getElementById('sos-latlng')!.textContent = 'Cerco la posizione GPS…';
+        return;
+      }
+      const plusCode = encodePlusCode(pos.lat, pos.lng);
+      document.getElementById('sos-pluscode')!.textContent = plusCode;
+      document.getElementById('sos-latlng')!.textContent = `${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)}`;
+      const msg = `SOS CicloAnts! Ho bisogno di aiuto. Posizione: ${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)} (Plus Code: ${plusCode}) https://www.openstreetmap.org/?mlat=${pos.lat.toFixed(6)}&mlon=${pos.lng.toFixed(6)}#map=17/${pos.lat.toFixed(6)}/${pos.lng.toFixed(6)}`;
+      const phone = this.settings.emergencyPhone.replace(/\s+/g, '');
+      (document.getElementById('sos-sms-link') as HTMLAnchorElement).href = phone
+        ? `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(msg)}`
+        : `sms:?body=${encodeURIComponent(msg)}`;
+    };
 
-    const msg = `SOS CicloAnts! Ho bisogno di aiuto. Posizione: ${pos.lat.toFixed(6)}, ${pos.lng.toFixed(6)} (Plus Code: ${plusCode}) https://www.openstreetmap.org/?mlat=${pos.lat.toFixed(6)}&mlon=${pos.lng.toFixed(6)}#map=17/${pos.lat.toFixed(6)}/${pos.lng.toFixed(6)}`;
-    const phone = this.settings.emergencyPhone.replace(/\s+/g, '');
-    const smsHref = phone
-      ? `sms:${encodeURIComponent(phone)}?body=${encodeURIComponent(msg)}`
-      : `sms:?body=${encodeURIComponent(msg)}`;
-    (document.getElementById('sos-sms-link') as HTMLAnchorElement).href = smsHref;
-
+    const last = this.navigator.getLastPosition();
+    fill(last);
+    if (!last) {
+      this.getCurrentPosition().then(fill).catch(() => {
+        document.getElementById('sos-latlng')!.textContent = 'Posizione non disponibile: chiama il 112.';
+      });
+    }
     document.getElementById('sos-modal')!.classList.remove('hidden');
     navigator.vibrate?.([200, 100, 200]);
   }
@@ -856,7 +1403,6 @@ export class AppController {
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start();
-      // Alternanza tipo fischietto di emergenza
       const iv = window.setInterval(() => {
         if (!this.sirenOsc) {
           window.clearInterval(iv);
@@ -902,31 +1448,53 @@ export class AppController {
     }
   }
 
+  // ───────────────────────────── Posizione ─────────────────────────────
+
+  private getCurrentPosition(): Promise<LatLng> {
+    return new Promise((resolve, reject) => {
+      if (!('geolocation' in navigator)) {
+        reject(new Error('Geolocalizzazione non disponibile'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (err) => reject(new Error(`GPS: ${err.message}`)),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+      );
+    });
+  }
+
   private locateOnce(): void {
-    if (!('geolocation' in navigator)) {
-      this.toast('Geolocalizzazione non disponibile');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const ll = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        this.mapView.updateBikePosition(ll, pos.coords.heading || 0, 0, false);
+    this.getCurrentPosition()
+      .then((ll) => {
+        this.mapView.updateBikePosition(ll, 0, 0, false);
         this.mapView.centerOn(ll, 16);
-      },
-      (err) => this.toast(`GPS: ${err.message}`),
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+      })
+      .catch((err) => this.toast(err instanceof Error ? err.message : 'Posizione non disponibile'));
+  }
+
+  /** All'avvio centra la mappa sull'utente solo se il permesso è già stato dato (nessun popup a sorpresa). */
+  private async centerOnUserIfAllowed(): Promise<void> {
+    try {
+      const status = await navigator.permissions?.query({ name: 'geolocation' as PermissionName });
+      if (status?.state === 'granted') {
+        const ll = await this.getCurrentPosition();
+        if (!this.inRideMode) {
+          this.mapView.updateBikePosition(ll, 0, 0, false);
+          this.mapView.centerOn(ll, 15);
+        }
+      }
+    } catch {
+      // Permissions API non disponibile: si resta sulla vista predefinita
+    }
   }
 
   private async handleAutoReroute(from: LatLng, destination: LatLng): Promise<void> {
     this.toast('Fuori percorso: ricalcolo con BRouter...');
     try {
-      const rerouted = await planBikeRoutes(
-        from,
-        destination,
-        this.pheromoneCells,
-        this.settings.alpha
-      );
+      const routes = await planBikeRoutes(from, destination);
+      const cells = await this.fetchCellsAlong(routes.flatMap((r) => r.coordinates));
+      const rerouted = rankRoutes(routes, cells, this.settings.alpha);
       if (rerouted.length > 0 && this.inRideMode) {
         this.selectedRoute = rerouted[0];
         this.mapView.setRoute(rerouted[0]);
@@ -939,7 +1507,7 @@ export class AppController {
 
   private async handleUpvotePoi(poiId: string): Promise<void> {
     if (this.sync.mode === 'local') {
-      this.toast('Upvote attivo quando il backend Cloudflare è collegato.');
+      this.toast('Il voto funziona quando il backend condiviso è collegato.');
       return;
     }
     try {
@@ -949,29 +1517,16 @@ export class AppController {
       this.mapView.setCommunityPois(this.communityPois);
       this.toast(res.voted ? 'Grazie! Voto registrato.' : 'Hai già votato questo punto.');
     } catch (err) {
-      this.toast(err instanceof Error ? err.message : 'Errore upvote');
+      this.toast(err instanceof Error ? err.message : 'Errore nel voto');
     }
   }
 
-  private async refreshRemoteData(): Promise<void> {
-    try {
-      const [cells, pois] = await Promise.all([
-        this.sync.fetchPheromones(),
-        this.sync.fetchPois(),
-      ]);
-      this.pheromoneCells = cells;
-      this.communityPois = pois;
-      this.mapView.setPheromones(cells);
-      this.mapView.setCommunityPois(pois);
-    } catch (err) {
-      console.warn('Sync remota non riuscita, uso cache locale:', err);
-    }
-  }
+  // ───────────────────────────── Badge & toast ─────────────────────────────
 
   private updateSyncBadge(): void {
     const el = document.getElementById('sync-badge')!;
     if (this.sync.mode === 'remote') {
-      el.textContent = 'Cloud D1';
+      el.textContent = 'Condiviso';
       el.className = 'badge badge-remote';
     } else {
       el.textContent = 'Locale';
@@ -979,9 +1534,11 @@ export class AppController {
     }
   }
 
-  private updateDraftsBadge(): void {
-    const count = this.drafts.filter((d) => d.status === 'draft').length;
-    const badge = document.getElementById('drafts-badge')!;
+  /** Badge "Uscite": uscite da decidere + bozze POI da completare. */
+  private updateRidesBadge(): void {
+    const count =
+      this.rides.filter((r) => r.status === 'review').length + this.drafts.filter((d) => d.status === 'draft').length;
+    const badge = document.getElementById('rides-badge')!;
     badge.textContent = String(count);
     badge.classList.toggle('hidden', count === 0);
   }
@@ -993,6 +1550,79 @@ export class AppController {
     if (this.toastTimer) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => el.classList.add('hidden'), ms);
   }
+}
+
+// ───────────────────────────── Helper ─────────────────────────────
+
+function renderLeaderboard(lb: Leaderboard): string {
+  if (lb.riders.length === 0) {
+    return '<p class="hint">Ancora nessuna formica in classifica: deposita la prima uscita e apri la strada!</p>';
+  }
+  const medals = ['🥇', '🥈', '🥉'];
+  const podium = lb.riders
+    .slice(0, 3)
+    .map(
+      (r, i) => `
+      <div class="podium-step podium-${i + 1} ${r.isMe ? 'is-me' : ''}">
+        <div class="podium-medal">${medals[i]}</div>
+        <div class="podium-name">${escapeHtml(r.alias)}</div>
+        <div class="podium-km">${r.km.toFixed(1)} km</div>
+      </div>`
+    )
+    .join('');
+  const rest = lb.riders
+    .slice(3)
+    .map(
+      (r, i) => `
+      <li class="${r.isMe ? 'is-me' : ''}">
+        <span class="lb-rank">${i + 4}</span>
+        <span class="lb-name">${escapeHtml(r.alias)}</span>
+        <span class="lb-km">${r.km.toFixed(1)} km</span>
+      </li>`
+    )
+    .join('');
+  const meInTop = lb.riders.some((r) => r.isMe);
+  const me = lb.me && !meInTop
+    ? `<p class="hint">Tu sei <strong>${lb.me.rank}°</strong> con ${lb.me.km.toFixed(1)} km e ${lb.me.pioneerCells} celle pioniere.</p>`
+    : '';
+  const table = lb.riders
+    .map(
+      (r) => `<tr class="${r.isMe ? 'is-me' : ''}"><td>${escapeHtml(r.alias)}</td><td>${r.rides}</td><td>${r.pioneerCells}</td></tr>`
+    )
+    .join('');
+  return `
+    <div class="podium">${podium}</div>
+    ${rest ? `<ol class="lb-list">${rest}</ol>` : ''}
+    ${me}
+    <details class="lb-details"><summary>Uscite e celle pioniere</summary>
+      <table class="lb-table"><thead><tr><th>Formica</th><th>Uscite</th><th>Pioniere</th></tr></thead><tbody>${table}</tbody></table>
+    </details>`;
+}
+
+function rideTitle(r: RideRecord): string {
+  if (r.label) return r.label;
+  const d = new Date(r.startedAt);
+  return d.toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+function sectionTitle(text: string): HTMLElement {
+  const h = document.createElement('h3');
+  h.className = 'section-title';
+  h.textContent = text;
+  return h;
+}
+
+function bboxContains(outer: BBox, inner: BBox): boolean {
+  return outer.south <= inner.south && outer.north >= inner.north && outer.west <= inner.west && outer.east >= inner.east;
+}
+
+/** Km registrati per la telemetria (l'unità "km" è nell'etichetta sotto il numero). */
+function formatKm(m: number): string {
+  return (m / 1000).toFixed(m < 10000 ? 2 : 1);
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
 }
 
 function escapeHtml(s: string): string {

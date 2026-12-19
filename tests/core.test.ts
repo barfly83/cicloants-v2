@@ -16,10 +16,26 @@ import {
   lerpAngleDeg,
   snapToPolyline,
 } from '../apps/web/src/core/geo';
-import { parseGpxTrack, routeToGpx } from '../apps/web/src/core/gpx';
-import { decayedWeight, rankRoutes } from '../apps/web/src/core/pheromones';
-import { PHEROMONE_H3_RES, trackToAnonymizedCells, trimTrackEndpoints } from '../apps/web/src/core/privacy';
-import type { PheromoneCell, PlannedRoute } from '../apps/web/src/core/types';
+import { gridDisk, getResolution } from 'h3-js';
+import { parseGpxTrack, parseGpxTrackPoints, routeToGpx, trackToGpx } from '../apps/web/src/core/gpx';
+import {
+  EVAPORATION_ENABLED,
+  aggregateCells,
+  decayedWeight,
+  intensityReference,
+  normalizeIntensity,
+  rankRoutes,
+} from '../apps/web/src/core/pheromones';
+import {
+  PHEROMONE_COARSE_RES,
+  PHEROMONE_H3_RES,
+  trackToAnonymizedCells,
+  trimSegmentsEndpoints,
+  trimTrackEndpoints,
+} from '../apps/web/src/core/privacy';
+import { cleanTrack, densify, trackStats } from '../apps/web/src/core/track';
+import type { PheromoneCell, PlannedRoute, TrackPoint } from '../apps/web/src/core/types';
+import { renderMarkdown } from '../apps/web/src/ui/markdown';
 import {
   canonicalPublicKeyHash,
   generateNonce,
@@ -109,7 +125,12 @@ test('decayedWeight decreases over time and rankRoutes respects alpha', () => {
     updatedAt: now - 100 * 3_600_000,
   };
   const decayed = decayedWeight(cell, now);
-  assert.ok(decayed < 10 && decayed > 8.5);
+  if (EVAPORATION_ENABLED) {
+    assert.ok(decayed < 10 && decayed > 8.5);
+  } else {
+    // Fase di costruzione mappa: evaporazione spenta, il peso resta intatto
+    assert.equal(decayed, 10);
+  }
 
   const hotCoords = [
     { lat: 41.890, lng: 12.490 },
@@ -209,4 +230,114 @@ test('GPX export and parse roundtrip preserves coordinates and handles attribute
   // Also parse rtept with reversed lon/lat order and single quotes
   const alt = `<gpx><rte><rtept lon='12.47' lat='41.88'/></rte></gpx>`;
   assert.deepEqual(parseGpxTrack(alt), [{ lat: 41.88, lng: 12.47 }]);
+});
+
+/** Traccia sintetica: `n` punti verso nord-est ogni `stepM` metri, un fix al secondo. */
+function synthTrack(n: number, stepM = 5, t0 = 1_700_000_000_000): TrackPoint[] {
+  return Array.from({ length: n }, (_, i) => ({
+    lat: 41.89 + (i * stepM * 0.8) / 111_320,
+    lng: 12.48 + (i * stepM * 0.6) / (111_320 * Math.cos((41.89 * Math.PI) / 180)),
+    ts: t0 + i * 1000,
+    accuracyM: 6,
+  }));
+}
+
+test('cleanTrack drops inaccurate fixes, GPS jumps and splits on pauses', () => {
+  const pts = synthTrack(40);
+  pts[10] = { ...pts[10], accuracyM: 80 };                       // fix impreciso
+  pts[20] = { ...pts[20], lat: pts[20].lat + 0.01 };             // salto di ~1 km in 1 s
+  pts[30] = { ...pts[30], segmentStart: true };                  // ripresa dopo pausa
+  const segs = cleanTrack(pts);
+  assert.equal(segs.length, 2);
+  const total = segs.reduce((n, s) => n + s.length, 0);
+  assert.equal(total, 38);
+
+  // In auto (sempre > 60 km/h) dopo 3 fix "impossibili" si riparte da un tratto nuovo, senza unirli
+  const car = synthTrack(10, 25); // 25 m/s = 90 km/h
+  const carSegs = cleanTrack(car);
+  for (const seg of carSegs) assert.ok(seg.length <= 2);
+});
+
+test('trackStats measures distance and moving time on the cleaned track', () => {
+  const pts = synthTrack(101, 5); // 500 m in 100 s = 18 km/h
+  const st = trackStats(pts);
+  assert.ok(Math.abs(st.distanceM - 500) < 5, `distanza ${st.distanceM}`);
+  assert.equal(st.movingTimeSec, 100);
+  assert.ok(Math.abs(st.avgSpeedKmh - 18) < 0.5);
+});
+
+test('trimSegmentsEndpoints trims along the whole ride across pauses', () => {
+  const a = synthTrack(61, 5).map(({ lat, lng }) => ({ lat, lng }));                 // 300 m
+  const b = synthTrack(121, 5, 1_700_000_100_000).slice(61).map(({ lat, lng }) => ({ lat, lng })); // 300 m dopo
+  // Il primo tratto (300 m) sparisce tutto, il secondo perde gli ultimi 100 m
+  const out = trimSegmentsEndpoints([a, b], 100);
+  assert.equal(out.length, 2);
+  const out2 = trimSegmentsEndpoints([a, b], 300);
+  assert.equal(out2.length, 0); // 600 m totali - 300 - 300 = nulla
+});
+
+test('trackToAnonymizedCells at res 12 leaves no gaps between consecutive cells', () => {
+  const pts = [
+    { lat: 41.8900, lng: 12.4800 },
+    { lat: 41.8990, lng: 12.4950 }, // ~1.6 km con soli 2 punti: va infittita
+  ];
+  const cells = trackToAnonymizedCells(pts, 0);
+  assert.ok(cells.length > 60, `celle ${cells.length}`);
+  for (const c of cells) assert.equal(getResolution(c), PHEROMONE_H3_RES);
+  // ogni cella deve avere almeno una vicina nell'insieme (nastro continuo)
+  const set = new Set(cells);
+  for (const c of cells) {
+    assert.ok(gridDisk(c, 1).some((n) => n !== c && set.has(n)), 'cella isolata');
+  }
+  assert.ok(densify(pts, 4).length >= 399); // ~1.6 km ogni 4 m
+});
+
+test('intensity scale is logarithmic and relative to the visible cells', () => {
+  assert.equal(intensityReference([1, 1, 1]), 8); // minimo 8 passaggi
+  const ref = intensityReference(Array.from({ length: 100 }, (_, i) => i + 1));
+  assert.equal(ref, 96);
+  assert.equal(normalizeIntensity(0, 8), 0);
+  assert.equal(normalizeIntensity(8, 8), 1);
+  assert.equal(normalizeIntensity(500, 8), 1);
+  const one = normalizeIntensity(1, 8);
+  assert.ok(one > 0.25 && one < 0.4, `1 passaggio = ${one}`);
+});
+
+test('aggregateCells sums fine cells into coarse parents', () => {
+  const cells = trackToAnonymizedCells([{ lat: 41.89, lng: 12.48 }, { lat: 41.892, lng: 12.48 }], 0);
+  const fine: PheromoneCell[] = cells.map((h3) => ({ h3, weight: 2, reportsCount: 1, updatedAt: 1 }));
+  const coarse = aggregateCells(fine, PHEROMONE_COARSE_RES);
+  assert.ok(coarse.length >= 1 && coarse.length < fine.length);
+  assert.equal(coarse.reduce((n, c) => n + c.weight, 0), fine.length * 2);
+  for (const c of coarse) assert.equal(getResolution(c.h3), PHEROMONE_COARSE_RES);
+});
+
+test('trackToGpx and parseGpxTrackPoints roundtrip times and segments', () => {
+  const pts = synthTrack(6, 10);
+  pts[3] = { ...pts[3], segmentStart: true };
+  const xml = trackToGpx('Uscita <test>', pts);
+  assert.ok(xml.includes('Uscita &lt;test&gt;'));
+  assert.equal((xml.match(/<trkseg>/g) || []).length, 2);
+  const back = parseGpxTrackPoints(xml);
+  assert.equal(back.length, 6);
+  assert.equal(back[0].ts, pts[0].ts);
+  assert.equal(back[3].segmentStart, true);
+
+  // Senza orari: stimati a ~15 km/h, crescenti
+  const noTime = parseGpxTrackPoints('<gpx><trkpt lat="41.89" lon="12.48"/><trkpt lat="41.891" lon="12.48"/></gpx>');
+  assert.equal(noTime.length, 2);
+  assert.ok(noTime[1].ts > noTime[0].ts);
+  assert.equal(cleanTrack(noTime).length, 1);
+});
+
+test('renderMarkdown renders the theory doc without letting HTML through', () => {
+  const html = renderMarkdown('# Titolo\n\nTesto **forte** e `codice` <script>x</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- uno\n- due\n\n[link](javascript:alert(1))');
+  assert.ok(html.includes('<h2>Titolo</h2>'));
+  assert.ok(html.includes('<strong>forte</strong>'));
+  assert.ok(html.includes('<code>codice</code>'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('<td>2</td>'));
+  assert.ok(html.includes('<li>due</li>'));
+  assert.ok(!html.includes('javascript:'));
 });

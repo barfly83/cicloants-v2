@@ -1,7 +1,8 @@
-import { cellToBoundary } from 'h3-js';
+import { cellToBoundary, cellToLatLng, getResolution } from 'h3-js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { decayedWeight } from '../core/pheromones';
+import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
+import { PHEROMONE_H3_RES } from '../core/privacy';
 import { lerpAngleDeg } from '../core/geo';
 import type {
   CommunityPoi,
@@ -9,6 +10,7 @@ import type {
   PheromoneCell,
   PlannedRoute,
   PoiDraft,
+  TrackPoint,
 } from '../core/types';
 import { POI_META } from '../core/types';
 
@@ -16,6 +18,27 @@ export type MapMode = 'planning' | 'ride';
 
 const OPENFREEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
+
+/** Sopra questo zoom si mostrano le celle di dettaglio (res 12), sotto quelle aggregate (res 10). */
+export const FINE_PHEROMONE_MIN_ZOOM = 14.5;
+
+/** Scala colori feromoni (stessa della v1): azzurro → verde → arancio → rosso. */
+export const PHEROMONE_COLOR_STOPS: Array<[number, string]> = [
+  [0.0, '#38bdf8'],
+  [0.35, '#10b981'],
+  [0.7, '#f59e0b'],
+  [1.0, '#ef4444'],
+];
+/** Colore delle piste ciclabili ufficiali (OSM): viola, distinto dalla scala feromoni. */
+export const CYCLEWAY_COLOR = '#7c3aed';
+
+export interface MapViewport {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+  zoom: number;
+}
 
 export class BikeMapView {
   private map: maplibregl.Map;
@@ -29,10 +52,11 @@ export class BikeMapView {
   private endMarker: maplibregl.Marker | null = null;
   private pendingRoute: PlannedRoute | null = null;
   private pendingCells: PheromoneCell[] = [];
-  private pendingTrack: LatLng[] = [];
+  private pendingTrack: TrackPoint[] = [];
+  private bikeVisible = false;
 
   onMapClick?: (pos: LatLng) => void;
-  onBoundsChange?: (bbox: { south: number; west: number; north: number; east: number }) => void;
+  onBoundsChange?: (viewport: MapViewport) => void;
   onUpvotePoi?: (poiId: string) => void;
 
   constructor(container: HTMLElement) {
@@ -48,6 +72,10 @@ export class BikeMapView {
     });
 
     this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    // Diagnostica: con ?debug nell'URL la mappa è raggiungibile dalla console come window.__cicloMap
+    if (new URLSearchParams(location.search).has('debug')) {
+      (window as unknown as { __cicloMap: maplibregl.Map }).__cicloMap = this.map;
+    }
 
     const puck = document.createElement('div');
     puck.className = 'bike-puck';
@@ -62,9 +90,7 @@ export class BikeMapView {
       element: puck,
       rotationAlignment: 'map',
       pitchAlignment: 'map',
-    })
-      .setLngLat(DEFAULT_CENTER)
-      .addTo(this.map);
+    }).setLngLat(DEFAULT_CENTER);
 
     this.map.on('load', () => {
       this.ready = true;
@@ -82,34 +108,105 @@ export class BikeMapView {
     this.map.on('moveend', () => this.emitBounds());
   }
 
+  /** Primo livello di etichette dello stile: i nostri livelli vanno sotto, così i nomi delle vie restano leggibili. */
+  private firstSymbolLayerId(): string | undefined {
+    return this.map.getStyle().layers?.find((l) => l.type === 'symbol')?.id;
+  }
+
   private setupLayers(): void {
-    this.map.addSource('pheromones', {
+    const beforeId = this.firstSymbolLayerId();
+    const colorRamp: maplibregl.ExpressionSpecification = [
+      'interpolate',
+      ['linear'],
+      ['get', 'intensity'],
+      ...PHEROMONE_COLOR_STOPS.flat(),
+    ] as unknown as maplibregl.ExpressionSpecification;
+
+    // Piste ciclabili ufficiali (OpenStreetMap via OpenMapTiles): highway=cycleway o bicycle=designated.
+    // Le corsie dipinte sulla carreggiata (cycleway=lane) non sono incluse nelle tile vettoriali.
+    const cyclewayFilter: maplibregl.FilterSpecification = [
+      'all',
+      ['match', ['geometry-type'], ['LineString', 'MultiLineString'], true, false],
+      ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']],
+    ];
+    if (this.map.getSource('openmaptiles')) {
+      this.map.addLayer(
+        {
+          id: 'cycleways-casing',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 11,
+          filter: cyclewayFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#ffffff',
+            'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, 1.5, 14, 4, 18, 12],
+            'line-opacity': 0.9,
+          },
+        },
+        beforeId
+      );
+      this.map.addLayer(
+        {
+          id: 'cycleways',
+          type: 'line',
+          source: 'openmaptiles',
+          'source-layer': 'transportation',
+          minzoom: 11,
+          filter: cyclewayFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': CYCLEWAY_COLOR,
+            'line-width': ['interpolate', ['exponential', 1.6], ['zoom'], 11, 0.8, 14, 2.2, 18, 7],
+            'line-opacity': 0.85,
+          },
+        },
+        beforeId
+      );
+    }
+
+    // Feromoni aggregati (vista da lontano): esagoni H3 res 10
+    this.map.addSource('pheromones-coarse', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
     });
-    this.map.addLayer({
-      id: 'pheromones-fill',
-      type: 'fill',
-      source: 'pheromones',
-      paint: {
-        'fill-color': [
-          'interpolate',
-          ['linear'],
-          ['get', 'intensity'],
-          0.0, '#38bdf8',
-          0.35, '#10b981',
-          0.7, '#f59e0b',
-          1.0, '#ef4444',
-        ],
-        'fill-opacity': [
-          'interpolate',
-          ['linear'],
-          ['get', 'intensity'],
-          0.0, 0.2,
-          1.0, 0.52,
-        ],
+    this.map.addLayer(
+      {
+        id: 'pheromones-coarse-fill',
+        type: 'fill',
+        source: 'pheromones-coarse',
+        paint: {
+          'fill-color': colorRamp,
+          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.25, 1, 0.6],
+        },
       },
+      beforeId
+    );
+
+    // Feromoni di dettaglio: celle res 12 (~11 m) disegnate come dischi sovrapposti, che formano
+    // un "nastro" colorato lungo il passaggio reale dei ciclisti (marciapiedi e scorciatoie compresi).
+    this.map.addSource('pheromones-fine', {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
     });
+    this.map.addLayer(
+      {
+        id: 'pheromones-fine-dots',
+        type: 'circle',
+        source: 'pheromones-fine',
+        layout: { 'circle-sort-key': ['get', 'intensity'] },
+        paint: {
+          'circle-color': colorRamp,
+          // Raggio ≈ 10.5 m al suolo, così celle vicine (centri a ~19 m) si sovrappongono in un nastro.
+          // MapLibre usa tile da 512 px: m/px = 78271 · cos(lat) / 2^zoom (≈ 0.89 m/px a z16, lat 42°).
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.2, 13, 1.5, 16, 11.8, 20, 189],
+          'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.55, 1, 0.9],
+          'circle-blur': 0.25,
+        },
+      },
+      beforeId
+    );
 
     this.map.addSource('route', {
       type: 'geojson',
@@ -144,13 +241,18 @@ export class BikeMapView {
   }
 
   private emitBounds(): void {
+    this.onBoundsChange?.(this.getViewport());
+  }
+
+  getViewport(): MapViewport {
     const b = this.map.getBounds();
-    this.onBoundsChange?.({
+    return {
       south: b.getSouth(),
       west: b.getWest(),
       north: b.getNorth(),
       east: b.getEast(),
-    });
+      zoom: this.map.getZoom(),
+    };
   }
 
   setMode(mode: MapMode, pos?: LatLng, headingDeg?: number): void {
@@ -179,6 +281,10 @@ export class BikeMapView {
 
   updateBikePosition(pos: LatLng, headingDeg: number, speedKmh = 0, follow = true): void {
     this.bikeMarker.setLngLat([pos.lng, pos.lat]);
+    if (!this.bikeVisible) {
+      this.bikeMarker.addTo(this.map);
+      this.bikeVisible = true;
+    }
     this.bikeMarker.setRotation(headingDeg);
 
     if (!follow) return;
@@ -200,35 +306,52 @@ export class BikeMapView {
     }
   }
 
+  getCenter(): LatLng {
+    const c = this.map.getCenter();
+    return { lat: c.lat, lng: c.lng };
+  }
+
   centerOn(pos: LatLng, zoom = 15.5): void {
     this.map.easeTo({ center: [pos.lng, pos.lat], zoom, duration: 500 });
   }
 
+  /** Mostra le celle feromone: res 12 come nastro di dettaglio, res più bassa come esagoni aggregati. */
   setPheromones(cells: PheromoneCell[]): void {
     this.pendingCells = cells;
     if (!this.ready) return;
 
     const now = Date.now();
-    const features = cells
-      .map((cell) => {
-        try {
-          const w = decayedWeight(cell, now);
-          const norm = Math.max(0, Math.min(1, 1 - Math.exp(-w / 4)));
+    const weights = cells.map((c) => decayedWeight(c, now));
+    const reference = intensityReference(weights);
+
+    const fine: GeoJSON.Feature[] = [];
+    const coarse: GeoJSON.Feature[] = [];
+    cells.forEach((cell, i) => {
+      try {
+        const w = weights[i];
+        const intensity = normalizeIntensity(w, reference);
+        const props = { intensity, weight: Math.round(w * 10) / 10, passes: cell.reportsCount };
+        if (getResolution(cell.h3) >= PHEROMONE_H3_RES) {
+          const [lat, lng] = cellToLatLng(cell.h3);
+          fine.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
+        } else {
           const ring = cellToBoundary(cell.h3, true); // [lng, lat][]
           ring.push(ring[0]);
-          return {
-            type: 'Feature' as const,
-            properties: { intensity: norm, weight: w },
-            geometry: { type: 'Polygon' as const, coordinates: [ring] },
-          };
-        } catch {
-          return null;
+          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [ring] } });
         }
-      })
-      .filter((f): f is NonNullable<typeof f> => f !== null);
+      } catch {
+        // cella non valida: ignorata
+      }
+    });
 
-    const src = this.map.getSource('pheromones') as maplibregl.GeoJSONSource | undefined;
-    src?.setData({ type: 'FeatureCollection', features });
+    (this.map.getSource('pheromones-fine') as maplibregl.GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: fine,
+    });
+    (this.map.getSource('pheromones-coarse') as maplibregl.GeoJSONSource | undefined)?.setData({
+      type: 'FeatureCollection',
+      features: coarse,
+    });
   }
 
   setRoute(route: PlannedRoute | null): void {
@@ -257,33 +380,33 @@ export class BikeMapView {
   }
 
   fitRoute(route: PlannedRoute): void {
-    if (route.coordinates.length < 2) return;
-    const bounds = new maplibregl.LngLatBounds();
-    for (const c of route.coordinates) bounds.extend([c.lng, c.lat]);
-    this.map.fitBounds(bounds, { padding: 72, pitch: 0, bearing: 0, duration: 600 });
+    this.fitPoints(route.coordinates);
   }
 
-  setRecordedTrack(points: LatLng[]): void {
+  /** Disegna la traccia in registrazione; ogni pausa apre un tratto separato. */
+  setRecordedTrack(points: TrackPoint[]): void {
     this.pendingTrack = points;
     if (!this.ready) return;
     const src = this.map.getSource('recorded-track') as maplibregl.GeoJSONSource | undefined;
-    if (points.length < 2) {
-      src?.setData({ type: 'FeatureCollection', features: [] });
-      return;
+    const lines: number[][][] = [];
+    for (const p of points) {
+      if (lines.length === 0 || p.segmentStart) lines.push([]);
+      lines[lines.length - 1].push([p.lng, p.lat]);
     }
+    const valid = lines.filter((l) => l.length >= 2);
     src?.setData({
       type: 'FeatureCollection',
-      features: [
-        {
-          type: 'Feature',
-          properties: {},
-          geometry: {
-            type: 'LineString',
-            coordinates: points.map((p) => [p.lng, p.lat]),
-          },
-        },
-      ],
+      features: valid.length
+        ? [{ type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: valid } }]
+        : [],
     });
+  }
+
+  fitPoints(points: LatLng[]): void {
+    if (points.length < 2) return;
+    const bounds = new maplibregl.LngLatBounds();
+    for (const c of points) bounds.extend([c.lng, c.lat]);
+    this.map.fitBounds(bounds, { padding: 72, pitch: 0, bearing: 0, duration: 600 });
   }
 
   setPlanEndpoints(start: LatLng | null, end: LatLng | null): void {

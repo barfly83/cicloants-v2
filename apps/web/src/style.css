@@ -291,7 +291,7 @@ html, body, #app {
   bottom: max(10px, env(safe-area-inset-bottom));
   z-index: 15;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   background: rgba(255, 255, 255, 0.97);
   padding: 6px;
@@ -304,7 +304,8 @@ html, body, #app {
   border: none;
   background: transparent;
   border-radius: 12px;
-  padding: 8px 4px;
+  padding: 8px 2px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -671,3 +672,206 @@ input:focus, select:focus, textarea:focus {
   max-width: 90vw;
   text-align: center;
 }
+
+
+/* ── v2.1: registrazione, uscite, Formicaio, legenda, teoria ─────── */
+.top-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.nav-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.btn-pause-ride {
+  border: none;
+  background: #334155;
+  color: #fff;
+  font-weight: 900;
+  font-size: 18px;
+  width: 48px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.btn-pause-ride.is-paused { background: var(--accent); color: #0f172a; }
+.btn-stop-ride.armed {
+  background: #fff;
+  color: var(--danger);
+  outline: 3px solid var(--danger);
+}
+
+.rec-state.is-rec { color: #f87171; }
+.rec-state.is-paused { color: var(--accent); }
+.rec-state.is-weak { color: #94a3b8; }
+
+.map-legend {
+  position: absolute;
+  left: 12px;
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 82px);
+  z-index: 5;
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 12px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+.legend-row { display: flex; align-items: center; gap: 8px; }
+.legend-ramp {
+  width: 46px;
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #38bdf8, #10b981 35%, #f59e0b 70%, #ef4444);
+}
+.legend-cycleway {
+  width: 46px;
+  height: 4px;
+  border-radius: 2px;
+  background: #7c3aed;
+  box-shadow: 0 0 0 1.5px #fff;
+}
+
+.section-title {
+  margin: 4px 0 -4px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+.chip.active { background: #ccfbf1; border-color: var(--primary); color: var(--primary-dark); }
+
+.ride-review { border: 2px solid var(--accent); }
+.ride-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.status {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.status-deposited { background: #ccfbf1; color: #115e59; }
+.status-pending { background: #fef3c7; color: #92400e; }
+.status-private { background: #e2e8f0; color: #334155; }
+.status-too_short { background: #fee2e2; color: #991b1b; }
+.status-review { background: #fef3c7; color: #92400e; }
+
+.btn-link {
+  display: inline-block;
+  text-decoration: none;
+  text-align: center;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin: 6px 0;
+}
+.stat-grid > div {
+  background: #f0fdfa;
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+.stat-grid b { display: block; font-size: 22px; color: var(--primary-dark); }
+.stat-grid small { color: var(--muted); font-size: 12px; }
+
+.podium {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  align-items: end;
+  gap: 6px;
+  margin: 8px 0;
+}
+.podium-step {
+  text-align: center;
+  background: #f1f5f9;
+  border-radius: 12px 12px 6px 6px;
+  padding: 8px 4px;
+  min-width: 0;
+}
+.podium-1 { order: 2; background: #fef9c3; padding-top: 18px; }
+.podium-2 { order: 1; padding-top: 12px; }
+.podium-3 { order: 3; background: #ffedd5; }
+.podium-medal { font-size: 26px; line-height: 1; }
+.podium-name { font-weight: 800; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.podium-km { font-size: 12px; color: var(--muted); }
+.is-me { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+.lb-list { list-style: none; margin: 0; padding: 0; }
+.lb-list li {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  gap: 8px;
+  padding: 7px 6px;
+  border-bottom: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.lb-rank { font-weight: 800; color: var(--muted); }
+.lb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lb-km { font-weight: 800; }
+.lb-details summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-top: 6px; }
+.lb-table, .md table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.lb-table th, .lb-table td, .md th, .md td {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.sheet.sheet-tall { max-height: 80vh; }
+.md { font-size: 15px; line-height: 1.55; }
+.md h2 { font-size: 19px; margin: 18px 0 6px; }
+.md h3 { font-size: 16px; margin: 14px 0 4px; }
+.md p, .md ul, .md ol { margin: 6px 0; }
+.md ul, .md ol { padding-left: 22px; }
+.md blockquote {
+  margin: 10px 0;
+  padding: 8px 12px;
+  background: #f0fdfa;
+  border-left: 4px solid var(--primary);
+  border-radius: 8px;
+}
+.md pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  overflow-x: auto;
+  font-size: 13px;
+}
+.md code { font-family: ui-monospace, monospace; font-size: 0.92em; }
+.md p code, .md li code, .md td code { background: #e2e8f0; padding: 1px 5px; border-radius: 5px; }
+.md-table { overflow-x: auto; }
+.md hr { border: none; border-top: 1px solid #e2e8f0; margin: 14px 0; }
+
+.btn-pause-ride { display: grid; place-items: center; }
+.nav-banner.free-ride .nav-turn-dist { font-size: 22px; }
+.nav-banner.free-ride .nav-instruction { font-size: 14px; white-space: normal; }

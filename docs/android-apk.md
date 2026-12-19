@@ -1,31 +1,55 @@
-# Generare l'APK Android gratuito (Capacitor)
+# App Android (Capacitor)
 
-CicloAnts v2 è una PWA offline-first già pronta per essere impacchettata come app Android tramite **Capacitor**, evitando i costi del Play Store e di App Store.
+La PWA funziona nel browser, ma **nel browser il GPS si ferma a schermo spento**: Android congela le pagine web in background. L'app Android serve soprattutto a registrare le uscite anche con lo schermo spento, tramite un **servizio in primo piano** con la notifica fissa "CicloAnts sta registrando la tua uscita".
 
-## Requisiti
-- Node.js 18+
-- Android Studio (con SDK Android e Java 17)
+## Installare (sviluppo)
 
-## Comandi (dalla cartella `apps/web`)
+1. Dal telefono apri **https://github.com/barfly83/cicloants-v2/releases/tag/dev**
+2. Scarica **CicloAnts-dev.apk** e aprilo. La prima volta Android chiede di consentire l'installazione da browser o file manager.
+3. Al primo **Pedala** concedi la posizione ("Mentre usi l'app") e le notifiche.
+4. Se il telefono interrompe la registrazione a schermo spento: *Impostazioni → App → CicloAnts → Batteria → Senza restrizioni*. Alcune marche (Xiaomi, Huawei, Samsung) sono particolarmente aggressive: vedi [dontkillmyapp.com](https://dontkillmyapp.com/).
+
+Per **aggiornare** basta scaricare e installare di nuovo l'APK: si installa sopra la versione precedente e le uscite salvate restano, perché ogni build è firmata con la stessa chiave.
+
+L'APK di sviluppo è una build *debug*: puoi ispezionare la WebView da Chrome sul computer (`chrome://inspect`) con il telefono collegato via USB.
+
+## Come viene costruito
+
+A ogni push su `main`, il job `android` di [`.github/workflows/ci-deploy.yml`](../.github/workflows/ci-deploy.yml):
+
+1. prende la PWA compilata (`apps/web/dist`);
+2. `npx cap sync android` la copia nel progetto nativo `apps/web/android`;
+3. `./gradlew assembleDebug`, con `VERSION_CODE` = numero dell'esecuzione;
+4. pubblica `CicloAnts-dev.apk` nella release `dev`, ricreata a ogni build.
+
+### Firma
+
+Android aggiorna un'app solo se il nuovo APK ha **la stessa firma**. La chiave:
+
+- è stata generata una volta, ed è conservata **fuori dal repository** (`~/.config/cicloants/cicloants-android.jks` e relativa password sul computer di sviluppo: tienine una copia di sicurezza);
+- arriva alla CI dai secret del repository: `ANDROID_KEYSTORE_BASE64` (il file `.jks` in base64) e `ANDROID_KEYSTORE_PASSWORD`.
+
+Senza i secret la CI produce comunque un APK, firmato con una chiave temporanea: funziona, ma ogni aggiornamento richiede di disinstallare (perdendo le uscite salvate sul telefono).
+
+Per caricare i secret:
 
 ```bash
-# 1. Compila la PWA
-npm run build
-
-# 2. Installa Capacitor e genera il progetto Android
-npm install @capacitor/core @capacitor/cli @capacitor/android
-npx cap add android
-npx cap sync android
-
-# 3. Apri in Android Studio per generare l'APK (debug o firmato release)
-npx cap open android
+base64 -w0 ~/.config/cicloants/cicloants-android.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R barfly83/cicloants-v2
+gh secret set ANDROID_KEYSTORE_PASSWORD -R barfly83/cicloants-v2 < ~/.config/cicloants/cicloants-android.password
 ```
 
-## Permessi Android da abilitare in `android/app/src/main/AndroidManifest.xml`
-- `ACCESS_FINE_LOCATION` e `ACCESS_COARSE_LOCATION` (navigazione GPS)
-- `INTERNET` (tile mappa, routing BRouter, radio, sync backend)
-- `VIBRATE` (feedback tattile quando si salva un POI al volo)
-- `WAKE_LOCK` (schermo acceso sul manubrio)
+## Compilare in locale (facoltativo)
 
-## Distribuzione libera
-Carica l'APK firmato nelle **GitHub Releases** di `cicloants-v2` (o proponi la build riproducibile su **F-Droid**).
+Requisiti: Android Studio (SDK Android + Java 17).
+
+```bash
+npm run android:sync          # build PWA + copia nel progetto Android
+cd apps/web && npx cap open android
+```
+
+## Parti native rilevanti
+
+- `capacitor.config.ts` → `android.useLegacyBridge: true`, richiesto dal plugin: senza, Android interrompe gli aggiornamenti di posizione dopo ~5 minuti in background.
+- Permessi (uniti dal plugin): posizione precisa, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION` (Android 14+), `POST_NOTIFICATIONS` (Android 13+, richiesto all'avvio della registrazione).
+- `res/drawable/ic_tracking.xml` → icona monocromatica della notifica. Con un'icona raster, secondo la documentazione del plugin, la notifica si comporta in modo anomalo.
+- `apps/web/src/services/geoSource.ts` → sceglie il GPS nativo in background (app) o `navigator.geolocation` (browser).

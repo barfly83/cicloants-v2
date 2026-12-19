@@ -5,10 +5,38 @@ import {
   verifyNonceSignature,
   verifySessionToken,
 } from './auth';
+import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 
-const MAX_CELLS_PER_UPLOAD = 250;
+/** Risoluzione H3 delle celle feromone (lato ~11 m) e di quelle aggregate (lato ~76 m). */
+const FINE_RES = 12;
+const COARSE_RES = 10;
+const MAX_CELLS_PER_UPLOAD = 1000;
 const H3_INDEX_RE = /^[0-9a-f]{15}$/;
+/** Metri medi di percorso per cella res 12 (misurati: 15.5–16.9 m a seconda della direzione). */
+const KM_PER_CELL = 0.0162;
+const ALIAS_RE = /^[\p{L}\p{N} _.-]{3,24}$/u;
+
+/** Tasso di evaporazione orario: "0" in fase di costruzione mappa (vedi wrangler.toml). */
+function evaporationRate(env: Env): number {
+  const r = Number(env.EVAPORATION_PER_HOUR ?? 0);
+  return Number.isFinite(r) && r > 0 && r < 1 ? r : 0;
+}
+
+/** Espressione SQL del peso "attuale" di una cella (decadimento dall'ultimo aggiornamento). */
+const DECAYED_WEIGHT_SQL = 'weight * pow(1 - ?, max(0, ? - updated_at) / 3600000.0)';
+
+function parseBBox(url: URL): { s: number; w: number; n: number; e: number } | null {
+  const keys = ['s', 'w', 'n', 'e'] as const;
+  if (!keys.every((k) => url.searchParams.has(k))) return null;
+  const [s, w, n, e] = keys.map((k) => Number(url.searchParams.get(k)));
+  if (![s, w, n, e].every(Number.isFinite) || n <= s || e <= w) return null;
+  return { s, w, n, e };
+}
+
+function monthKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 7);
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function baseHeaders(env: Env): HeadersInit {
@@ -181,55 +209,189 @@ export default {
         return json(session, env);
       }
 
-      // 3) Lettura celle feromoni aggregate (pubblica, nessuna traccia grezza)
+      // 3) Lettura celle feromoni per zona (pubblica, nessuna traccia grezza)
+      //    ?s&w&n&e = bbox, ?res=12 dettaglio | 10 aggregato. I pesi restituiti sono già "attuali".
       if (path === '/api/pheromones' && request.method === 'GET') {
-        const res = await env.DB.prepare(
-          `SELECT h3, weight, reports_count AS reportsCount, updated_at AS updatedAt
+        const now = Date.now();
+        const rate = evaporationRate(env);
+        const bbox = parseBBox(url);
+        const res = Number(url.searchParams.get('res')) === COARSE_RES ? COARSE_RES : FINE_RES;
+
+        if (!bbox) {
+          const rows = await env.DB.prepare(
+            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt
+             FROM pheromone_cells WHERE res = ? ORDER BY updated_at DESC LIMIT 4000`
+          )
+            .bind(rate, now, now, FINE_RES)
+            .all();
+          return json({ cells: rows.results || [] }, env);
+        }
+
+        if (res === FINE_RES) {
+          // Protezione: il dettaglio si chiede solo per zone piccole (vista ravvicinata)
+          if ((bbox.n - bbox.s) * (bbox.e - bbox.w) > 0.25) {
+            return json({ error: 'Zona troppo ampia per il dettaglio: usa res=10' }, env, 400);
+          }
+          const rows = await env.DB.prepare(
+            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt
+             FROM pheromone_cells
+             WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+             ORDER BY weight DESC LIMIT 15000`
+          )
+            .bind(rate, now, now, FINE_RES, bbox.s, bbox.n, bbox.w, bbox.e)
+            .all();
+          return json({ cells: rows.results || [] }, env);
+        }
+
+        const rows = await env.DB.prepare(
+          `SELECT parent_h3 AS h3, sum(${DECAYED_WEIGHT_SQL}) AS weight,
+                  sum(reports_count) AS reportsCount, ? AS updatedAt
            FROM pheromone_cells
-           ORDER BY updated_at DESC
-           LIMIT 4000`
-        ).all();
-        return json({ cells: res.results || [] }, env);
+           WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+           GROUP BY parent_h3
+           ORDER BY weight DESC LIMIT 20000`
+        )
+          .bind(rate, now, now, FINE_RES, bbox.s, bbox.n, bbox.w, bbox.e)
+          .all();
+        return json({ cells: rows.results || [] }, env);
       }
 
-      // 4) Deposito celle feromoni (append/increment only + rate limit)
+      // 4) Deposito celle feromoni (solo incremento + rate limit) e statistiche anonime per la classifica
       if (path === '/api/pheromones' && request.method === 'POST') {
         const session = await verifySessionToken(request.headers.get('Authorization'), env.JWT_SECRET);
         if (!session) return json({ error: 'Non autenticato' }, env, 401);
 
-        const allowed = await checkRateLimit(env.DB, `phero:${session.sub}`, 20);
+        const allowed = await checkRateLimit(env.DB, `phero:${session.sub}`, 60);
         if (!allowed) return json({ error: 'Limite orario raggiunto' }, env, 429);
 
-        const body = await readJson<{ cells?: unknown; quality?: unknown }>(request);
+        const body = await readJson<{ cells?: unknown; quality?: unknown; chunkIndex?: unknown }>(request);
         if (!body || !Array.isArray(body.cells)) {
           return json({ error: 'cells deve essere un array di indici H3' }, env, 400);
         }
+        if (body.cells.length > MAX_CELLS_PER_UPLOAD) {
+          return json({ error: `Massimo ${MAX_CELLS_PER_UPLOAD} celle per invio` }, env, 413);
+        }
 
         const quality = Math.max(0.5, Math.min(1.5, Number(body.quality) || 1));
+        const firstChunk = Number(body.chunkIndex ?? 0) === 0;
         const validCells = Array.from(
           new Set(
-            body.cells
-              .filter((c): c is string => typeof c === 'string' && H3_INDEX_RE.test(c))
-              .slice(0, MAX_CELLS_PER_UPLOAD)
+            body.cells.filter(
+              (c): c is string =>
+                typeof c === 'string' && H3_INDEX_RE.test(c) && isValidCell(c) && getResolution(c) === FINE_RES
+            )
           )
         );
         if (validCells.length === 0) {
-          return json({ accepted: 0 }, env);
+          return json({ accepted: 0, pioneer: 0 }, env);
         }
 
         const now = Date.now();
-        const stmts = validCells.map((h3) =>
-          env.DB.prepare(
-            `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at)
-             VALUES (?, ?, 1, ?)
-             ON CONFLICT(h3) DO UPDATE SET
-               weight = weight + excluded.weight,
-               reports_count = reports_count + 1,
-               updated_at = excluded.updated_at`
-          ).bind(h3, quality, now)
+        const payload = JSON.stringify(
+          validCells.map((h) => {
+            const [lat, lng] = cellToLatLng(h);
+            return { h, lat, lng, p: cellToParent(h, COARSE_RES) };
+          })
         );
-        await env.DB.batch(stmts);
-        return json({ accepted: validCells.length }, env, 201);
+
+        // Celle mai visitate prima: "pioniere" (la formica esploratrice dell'ACO)
+        const existing = await env.DB.prepare(
+          'SELECT count(*) AS n FROM pheromone_cells WHERE h3 IN (SELECT json_extract(value, \'$.h\') FROM json_each(?))'
+        )
+          .bind(payload)
+          .first<{ n: number }>();
+        const pioneer = Math.max(0, validCells.length - (existing?.n ?? 0));
+
+        // Un'unica query per tutte le celle (D1 free: max 50 query per richiesta).
+        // Il vecchio peso viene fatto evaporare PRIMA di sommare il nuovo passaggio.
+        await env.DB.prepare(
+          `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3)
+           SELECT json_extract(value, '$.h'), ?, 1, ?, json_extract(value, '$.lat'), json_extract(value, '$.lng'), ?,
+                  json_extract(value, '$.p')
+           FROM json_each(?) WHERE true
+           ON CONFLICT(h3) DO UPDATE SET
+             weight = pheromone_cells.weight * pow(1 - ?, max(0, excluded.updated_at - pheromone_cells.updated_at) / 3600000.0)
+                      + excluded.weight,
+             reports_count = pheromone_cells.reports_count + 1,
+             updated_at = excluded.updated_at`
+        )
+          .bind(quality, now, FINE_RES, payload, evaporationRate(env))
+          .run();
+
+        // Statistiche: solo totali per identità anonima (km calcolati dal server dalle celle, non dichiarati)
+        const km = validCells.length * KM_PER_CELL;
+        const rides = firstChunk ? 1 : 0;
+        await env.DB.prepare(
+          `INSERT INTO rider_stats (public_key_hash, period, km, rides, cells, pioneer_cells, updated_at)
+           VALUES (?1, 'all', ?2, ?3, ?4, ?5, ?6), (?1, ?7, ?2, ?3, ?4, ?5, ?6)
+           ON CONFLICT(public_key_hash, period) DO UPDATE SET
+             km = km + excluded.km,
+             rides = rides + excluded.rides,
+             cells = cells + excluded.cells,
+             pioneer_cells = pioneer_cells + excluded.pioneer_cells,
+             updated_at = excluded.updated_at`
+        )
+          .bind(session.sub, km, rides, validCells.length, pioneer, now, monthKey(now))
+          .run();
+
+        return json({ accepted: validCells.length, pioneer }, env, 201);
+      }
+
+      // 4b) Classifica anonima delle formiche cicliste (?period=all|month)
+      if (path === '/api/leaderboard' && request.method === 'GET') {
+        const period = url.searchParams.get('period') === 'month' ? monthKey(Date.now()) : 'all';
+        const rows = await env.DB.prepare(
+          `SELECT s.public_key_hash AS id, COALESCE(i.alias, 'Formica') AS alias,
+                  round(s.km, 1) AS km, s.rides, s.cells, s.pioneer_cells AS pioneerCells
+           FROM rider_stats s
+           LEFT JOIN anon_identities i ON i.public_key_hash = s.public_key_hash
+           WHERE s.period = ?
+           ORDER BY s.km DESC LIMIT 50`
+        )
+          .bind(period)
+          .all<{ id: string; alias: string; km: number; rides: number; cells: number; pioneerCells: number }>();
+
+        // Non si espone l'impronta della chiave: solo un flag "sei tu" se la richiesta è autenticata
+        const session = env.JWT_SECRET
+          ? await verifySessionToken(request.headers.get('Authorization'), env.JWT_SECRET)
+          : null;
+        let me: unknown = null;
+        if (session) {
+          const mine = await env.DB.prepare(
+            `SELECT round(km, 1) AS km, rides, cells, pioneer_cells AS pioneerCells,
+                    (SELECT count(*) + 1 FROM rider_stats o WHERE o.period = s.period AND o.km > s.km) AS rank
+             FROM rider_stats s WHERE s.public_key_hash = ? AND s.period = ?`
+          )
+            .bind(session.sub, period)
+            .first();
+          me = mine;
+        }
+
+        return json(
+          {
+            period,
+            riders: (rows.results || []).map(({ id, ...r }) => ({ ...r, isMe: session?.sub === id })),
+            me,
+          },
+          env
+        );
+      }
+
+      // 4c) Cambio pseudonimo (l'unico dato "personale" è un nome scelto liberamente)
+      if (path === '/api/profile/alias' && request.method === 'POST') {
+        const session = await verifySessionToken(request.headers.get('Authorization'), env.JWT_SECRET);
+        if (!session) return json({ error: 'Non autenticato' }, env, 401);
+        const allowed = await checkRateLimit(env.DB, `alias:${session.sub}`, 10);
+        if (!allowed) return json({ error: 'Limite orario raggiunto' }, env, 429);
+        const body = await readJson<{ alias?: unknown }>(request);
+        const alias = String(body?.alias ?? '').trim().replace(/\s+/g, ' ');
+        if (!ALIAS_RE.test(alias)) {
+          return json({ error: 'Pseudonimo non valido (3–24 caratteri: lettere, numeri, spazi, . _ -)' }, env, 400);
+        }
+        await env.DB.prepare('UPDATE anon_identities SET alias = ? WHERE public_key_hash = ?')
+          .bind(alias, session.sub)
+          .run();
+        return json({ alias }, env);
       }
 
       // 5) Lettura POI comunitari

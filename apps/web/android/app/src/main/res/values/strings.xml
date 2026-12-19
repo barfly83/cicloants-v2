@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CicloAnts</string>
+    <string name="title_activity_main">CicloAnts</string>
+    <string name="package_name">org.cicloants.app</string>
+    <string name="custom_url_scheme">org.cicloants.app</string>
+    <!-- Notifica fissa durante la registrazione in background (@capacitor-community/background-geolocation) -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Registrazione uscita</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_tracking</string>
+    <string name="capacitor_background_geolocation_notification_color">#0F766E</string>
+</resources>

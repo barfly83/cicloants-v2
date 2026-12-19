@@ -1,55 +1,102 @@
 import { latLngToCell } from 'h3-js';
 import { haversineM } from './geo';
+import { densify } from './track';
 import type { LatLng } from './types';
 
-/** Risoluzione H3 ~65 m di raggio medio: buon compromesso tra dettaglio stradale e privacy. */
-export const PHEROMONE_H3_RES = 10;
+/**
+ * Risoluzione H3 dei feromoni: res 12 ≈ esagoni con lato ~11 m.
+ * Abbastanza fine da distinguere due vie parallele, un marciapiede o una rampa,
+ * senza agganciare la traccia alla rete stradale ufficiale.
+ */
+export const PHEROMONE_H3_RES = 12;
+/** Risoluzione aggregata per le viste da lontano (lato ~76 m). */
+export const PHEROMONE_COARSE_RES = 10;
+/** Passo di interpolazione: < lato cella, così una traccia continua non lascia buchi. */
+const DENSIFY_STEP_M = 4;
 
 /**
  * Taglia i primi e ultimi `trimMeters` di una traccia GPS (endpoint privacy)
  * per evitare di rivelare casa o luogo di lavoro dell'utente.
  */
 export function trimTrackEndpoints(points: LatLng[], trimMeters = 300): LatLng[] {
-  if (trimMeters <= 0) return points.slice();
-  if (points.length < 3) return [];
-
-  let startIdx = 0;
-  let distFromStart = 0;
-  while (startIdx < points.length - 1 && distFromStart < trimMeters) {
-    distFromStart += haversineM(points[startIdx], points[startIdx + 1]);
-    startIdx++;
-  }
-
-  let endIdx = points.length - 1;
-  let distFromEnd = 0;
-  while (endIdx > startIdx && distFromEnd < trimMeters) {
-    distFromEnd += haversineM(points[endIdx], points[endIdx - 1]);
-    endIdx--;
-  }
-
-  if (endIdx <= startIdx) return [];
-  return points.slice(startIdx, endIdx + 1);
+  const out = trimSegmentsEndpoints([points], trimMeters);
+  return out.length === 1 ? out[0] : out.flat();
 }
 
 /**
- * Converte una traccia già "tagliata" in celle H3 uniche e ordinate in modo non sequenziale
- * (rimuove l'ordine temporale e riduce il rischio di ricostruzione del singolo viaggio).
+ * Come `trimTrackEndpoints` ma su una traccia spezzata in più tratti (pause, buchi GPS):
+ * taglia `trimMeters` dall'inizio del primo tratto e dalla fine dell'ultimo,
+ * misurando la distanza lungo il percorso effettivo.
+ */
+export function trimSegmentsEndpoints(segments: LatLng[][], trimMeters = 300): LatLng[][] {
+  const segs = segments.filter((s) => s.length >= 2);
+  if (segs.length === 0) return [];
+  if (trimMeters <= 0) return segs.map((s) => s.slice());
+
+  const totalPts = segs.reduce((n, s) => n + s.length, 0);
+  if (totalPts < 3) return [];
+
+  // Inizio
+  let result = segs.map((s) => s.slice());
+  let remaining = trimMeters;
+  while (result.length > 0 && remaining > 0) {
+    const seg = result[0];
+    let i = 0;
+    while (i < seg.length - 1 && remaining > 0) {
+      remaining -= haversineM(seg[i], seg[i + 1]);
+      i++;
+    }
+    if (remaining > 0) {
+      result.shift();
+    } else {
+      result[0] = seg.slice(i);
+    }
+  }
+
+  // Fine
+  remaining = trimMeters;
+  while (result.length > 0 && remaining > 0) {
+    const seg = result[result.length - 1];
+    let j = seg.length - 1;
+    while (j > 0 && remaining > 0) {
+      remaining -= haversineM(seg[j], seg[j - 1]);
+      j--;
+    }
+    if (remaining > 0) {
+      result.pop();
+    } else {
+      result[result.length - 1] = seg.slice(0, j + 1);
+    }
+  }
+
+  return result.filter((s) => s.length >= 2);
+}
+
+/**
+ * Converte una traccia (o i suoi tratti) in celle H3 uniche, dopo il taglio privacy.
+ * L'output è ordinato lessicograficamente: si perde l'ordine temporale della pedalata.
  */
 export function trackToAnonymizedCells(
-  points: LatLng[],
+  input: LatLng[] | LatLng[][],
   trimMeters = 300,
   resolution = PHEROMONE_H3_RES
 ): string[] {
-  const safe = trimTrackEndpoints(points, trimMeters);
+  const segments: LatLng[][] = isSegmentList(input) ? input : [input];
+  const safe = trimSegmentsEndpoints(segments, trimMeters);
   if (safe.length === 0) return [];
 
   const unique = new Set<string>();
-  for (const p of safe) {
-    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
-    if (p.lat < -85 || p.lat > 85 || p.lng < -180 || p.lng > 180) continue;
-    unique.add(latLngToCell(p.lat, p.lng, resolution));
+  for (const seg of safe) {
+    for (const p of densify(seg, DENSIFY_STEP_M)) {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
+      if (p.lat < -85 || p.lat > 85 || p.lng < -180 || p.lng > 180) continue;
+      unique.add(latLngToCell(p.lat, p.lng, resolution));
+    }
   }
 
-  // Ordine lessicografico H3 invece dell'ordine cronologico della pedalata
   return Array.from(unique).sort();
+}
+
+function isSegmentList(input: LatLng[] | LatLng[][]): input is LatLng[][] {
+  return input.length > 0 && Array.isArray(input[0]);
 }
