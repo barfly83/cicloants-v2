@@ -90,31 +90,14 @@ jobs:
           name: web-dist
           path: apps/web/dist
 
-      - name: Diagnose D1 & Token (no secret printed)
-        if: steps.check_secrets.outputs.ready == 'true'
-        run: |
-          echo "Token len: ${#CLOUDFLARE_API_TOKEN}"
-          echo "Account id len: ${#CLOUDFLARE_ACCOUNT_ID}"
-          echo "--- user/tokens/verify ---"
-          curl -sS "https://api.cloudflare.com/client/v4/user/tokens/verify" \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
-          echo ""
-          echo "--- d1 list ---"
-          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database" \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
-          echo ""
-
       - name: Apply D1 remote migrations
         if: steps.check_secrets.outputs.ready == 'true'
-        continue-on-error: true
         run: npx --workspace=backend wrangler d1 migrations apply cicloants-db --remote
 
       - name: Deploy Cloudflare Worker
         if: steps.check_secrets.outputs.ready == 'true'
-        continue-on-error: true
         run: npx --workspace=backend wrangler deploy
 
       - name: Deploy Cloudflare Pages
         if: steps.check_secrets.outputs.ready == 'true'
-        continue-on-error: true
         run: npx wrangler pages deploy apps/web/dist --project-name=cicloants --branch=main
