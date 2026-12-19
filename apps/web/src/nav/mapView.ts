@@ -16,7 +16,11 @@ import { POI_META } from '../core/types';
 
 export type MapMode = 'planning' | 'ride';
 
-const OPENFREEMAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+export type MapTheme = 'day' | 'night';
+const STYLE_URLS: Record<MapTheme, string> = {
+  day: 'https://tiles.openfreemap.org/styles/liberty',
+  night: 'https://tiles.openfreemap.org/styles/dark',
+};
 const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
 
 /** Sopra questo zoom si mostrano le celle di dettaglio (res 12), sotto quelle aggregate (res 10). */
@@ -54,15 +58,18 @@ export class BikeMapView {
   private pendingCells: PheromoneCell[] = [];
   private pendingTrack: TrackPoint[] = [];
   private bikeVisible = false;
+  private theme: MapTheme;
+  private boundsEmitted = false;
 
   onMapClick?: (pos: LatLng) => void;
   onBoundsChange?: (viewport: MapViewport) => void;
   onUpvotePoi?: (poiId: string) => void;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, theme: MapTheme = 'day') {
+    this.theme = theme;
     this.map = new maplibregl.Map({
       container,
-      style: OPENFREEMAP_STYLE,
+      style: STYLE_URLS[theme],
       center: DEFAULT_CENTER,
       zoom: 14,
       pitch: 0,
@@ -92,13 +99,18 @@ export class BikeMapView {
       pitchAlignment: 'map',
     }).setLngLat(DEFAULT_CENTER);
 
-    this.map.on('load', () => {
+    // 'style.load' scatta al primo caricamento E a ogni cambio di stile (giorno/notte):
+    // i livelli di CicloAnts vanno ricreati e i dati riapplicati ogni volta.
+    this.map.on('style.load', () => {
       this.ready = true;
       this.setupLayers();
-      if (this.pendingCells.length) this.setPheromones(this.pendingCells);
-      if (this.pendingRoute) this.setRoute(this.pendingRoute);
-      if (this.pendingTrack.length) this.setRecordedTrack(this.pendingTrack);
-      this.emitBounds();
+      this.setPheromones(this.pendingCells);
+      this.setRoute(this.pendingRoute);
+      this.setRecordedTrack(this.pendingTrack);
+      if (!this.boundsEmitted) {
+        this.boundsEmitted = true;
+        this.emitBounds();
+      }
     });
 
     this.map.on('click', (e) => {
@@ -304,6 +316,19 @@ export class BikeMapView {
     } else {
       this.map.panTo([pos.lng, pos.lat], { duration: 400 });
     }
+  }
+
+  /** Cambia stile mappa (diurno/notturno) mantenendo posizione, feromoni, percorso e traccia. */
+  setTheme(theme: MapTheme): void {
+    if (theme === this.theme) return;
+    this.theme = theme;
+    this.ready = false;
+    this.map.setStyle(STYLE_URLS[theme], { diff: false });
+    document.documentElement.classList.toggle('map-night', theme === 'night');
+  }
+
+  getTheme(): MapTheme {
+    return this.theme;
   }
 
   getCenter(): LatLng {

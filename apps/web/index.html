@@ -51,7 +51,8 @@
 
       <!-- Pannello scorrevole / schede (Pianifica, Bozze, Profilo) -->
       <section id="sheet" class="sheet hidden" aria-label="Pannello app">
-        <div class="sheet-header">
+        <div class="sheet-header" id="sheet-handle" title="Trascina o tocca per ridurre/allargare">
+          <span class="sheet-grip" aria-hidden="true"></span>
           <h2 id="sheet-title">Pianifica</h2>
           <button id="btn-close-sheet" class="icon-btn" aria-label="Chiudi pannello">✕</button>
         </div>
@@ -158,6 +159,34 @@
           <span>🛡️</span><small>Profilo</small>
         </button>
       </nav>
+
+      <!-- Benvenuto (solo al primo avvio) -->
+      <div id="onboarding" class="onboarding hidden" role="dialog" aria-modal="true" aria-label="Benvenuto in CicloAnts">
+        <div class="onboarding-card">
+          <div class="onboarding-step" data-step="0">
+            <div class="onboarding-art">🐜🚲</div>
+            <h2>Ogni pedalata lascia una traccia</h2>
+            <p>Premi <strong>Pedala</strong> e CicloAnts registra la tua uscita, anche sul marciapiede, in una scorciatoia o su una rampa: sono proprio le strade che le mappe non conoscono.</p>
+            <p class="hint">La traccia resta sul tuo telefono. Nessun account, nessuna email.</p>
+          </div>
+          <div class="onboarding-step hidden" data-step="1">
+            <div class="onboarding-art">🛡️</div>
+            <h2>Decidi tu cosa condividere</h2>
+            <p>A fine uscita scegli: <strong>deposita feromoni</strong> (anonimi, con i primi e gli ultimi 300 m tagliati, così casa e lavoro non compaiono), <strong>tienila privata</strong> o eliminala.</p>
+          </div>
+          <div class="onboarding-step hidden" data-step="2">
+            <div class="onboarding-art"><span class="legend-ramp legend-ramp-big"></span></div>
+            <h2>La mappa cresce con la colonia</h2>
+            <p>Più ciclistə passano da una strada, più si colora: da <span class="c-blue">azzurro</span> a <span class="c-red">rosso</span>. In <span class="c-violet">viola</span> le piste ciclabili ufficiali. I percorsi proposti preferiscono i tratti più battuti.</p>
+            <p class="hint">Per registrare serve la posizione: te la chiediamo ora, la usiamo solo mentre pedali.</p>
+          </div>
+          <div class="onboarding-dots" aria-hidden="true"><span class="active"></span><span></span><span></span></div>
+          <div class="btn-row">
+            <button id="btn-onb-skip" class="btn-secondary">Salta</button>
+            <button id="btn-onb-next" class="btn-primary">Avanti</button>
+          </div>
+        </div>
+      </div>
 
       <!-- Toast notifiche -->
       <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

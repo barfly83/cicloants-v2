@@ -3,6 +3,7 @@ import { encodePlusCode, formatDistance, formatDuration, haversineM } from '../c
 import { downloadTextFile, parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
+import { isDark } from '../core/sun';
 import { cleanTrack, trackStats } from '../core/track';
 import type {
   ActiveRide,
@@ -20,7 +21,7 @@ import type {
   TrackPoint,
 } from '../core/types';
 import { POI_META } from '../core/types';
-import { BikeMapView, FINE_PHEROMONE_MIN_ZOOM, type MapViewport } from '../nav/mapView';
+import { BikeMapView, FINE_PHEROMONE_MIN_ZOOM, type MapTheme, type MapViewport } from '../nav/mapView';
 import { RideNavigator } from '../nav/navigator';
 import { isNativeApp } from '../services/geoSource';
 import {
@@ -43,6 +44,7 @@ import { localStore } from '../storage/db';
 import { renderMarkdown } from './markdown';
 
 type Tab = 'plan' | 'ride' | 'rides' | 'colony' | 'profile' | 'info';
+type SheetSize = 'peek' | 'half' | 'full';
 
 const ARROW_BY_MANEUVER: Record<RouteStep['maneuverType'], string> = {
   depart: '↑',
@@ -114,6 +116,8 @@ export class AppController {
   private pickingEndpoint: 'start' | 'end' = 'start';
   private repositioningDraftId: string | null = null;
   private boundsTimer: number | null = null;
+  private sheetSize: SheetSize = 'half';
+  private onboardingStep = 0;
 
   async init(): Promise<void> {
     this.settings = await localStore.getSettings();
@@ -126,7 +130,10 @@ export class AppController {
     this.navigator.setVoiceEnabled(this.settings.voiceEnabled);
 
     const mapEl = document.getElementById('map')!;
-    this.mapView = new BikeMapView(mapEl);
+    this.mapView = new BikeMapView(mapEl, this.resolveTheme());
+    document.documentElement.classList.toggle('map-night', this.mapView.getTheme() === 'night');
+    // Tema automatico: si ricontrolla ogni 5 minuti (alba/tramonto)
+    window.setInterval(() => this.applyTheme(), 5 * 60_000);
     this.mapView.setDraftPois(this.drafts);
 
     this.bindEvents();
@@ -136,6 +143,9 @@ export class AppController {
     this.openSheet('plan');
 
     void this.centerOnUserIfAllowed();
+    if (!this.settings.onboardingDone) {
+      this.showOnboarding();
+    }
     await this.checkInterruptedRide();
     void this.processPendingUploads();
     window.addEventListener('online', () => void this.processPendingUploads());
@@ -158,9 +168,14 @@ export class AppController {
       });
     });
 
-    document.getElementById('btn-close-sheet')!.addEventListener('click', () => {
+    document.getElementById('btn-close-sheet')!.addEventListener('click', (e) => {
+      e.stopPropagation();
       document.getElementById('sheet')!.classList.add('hidden');
     });
+    this.bindSheetDrag();
+
+    document.getElementById('btn-onb-next')!.addEventListener('click', () => void this.nextOnboardingStep());
+    document.getElementById('btn-onb-skip')!.addEventListener('click', () => void this.finishOnboarding(false));
     document.getElementById('btn-info')!.addEventListener('click', () => this.openSheet('info'));
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
     document.getElementById('btn-pause-ride')!.addEventListener('click', () => this.togglePause());
@@ -373,8 +388,109 @@ export class AppController {
     document.getElementById('sheet-title')!.textContent = titles[tab];
     const sheet = document.getElementById('sheet')!;
     sheet.classList.remove('hidden');
-    sheet.classList.toggle('sheet-tall', tab === 'info');
+    this.setSheetSize(tab === 'info' ? 'full' : 'half');
     this.renderSheetContent();
+  }
+
+  // ── Pannello trascinabile: ridotto (solo titolo) / metà / quasi tutto schermo ──
+
+  private setSheetSize(size: SheetSize): void {
+    this.sheetSize = size;
+    const sheet = document.getElementById('sheet')!;
+    sheet.classList.remove('sheet-peek', 'sheet-half', 'sheet-full');
+    sheet.classList.add(`sheet-${size}`);
+  }
+
+  private bindSheetDrag(): void {
+    const handle = document.getElementById('sheet-handle')!;
+    const order: SheetSize[] = ['peek', 'half', 'full'];
+    let startY = 0;
+    let dragging = false;
+
+    handle.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      dragging = true;
+      startY = e.clientY;
+      try {
+        handle.setPointerCapture(e.pointerId);
+      } catch {
+        /* puntatore sintetico */
+      }
+    });
+    handle.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const dy = e.clientY - startY;
+      const idx = order.indexOf(this.sheetSize);
+      if (Math.abs(dy) < 10) {
+        // tocco: ridotto ⇄ metà (da tutto schermo torna a metà)
+        this.setSheetSize(this.sheetSize === 'half' ? 'peek' : 'half');
+      } else if (dy > 0) {
+        this.setSheetSize(order[Math.max(0, idx - (dy > 220 ? 2 : 1))]);
+      } else {
+        this.setSheetSize(order[Math.min(order.length - 1, idx + (dy < -220 ? 2 : 1))]);
+      }
+    });
+    handle.addEventListener('pointercancel', () => {
+      dragging = false;
+    });
+  }
+
+  // ── Tema mappa giorno/notte ──
+
+  private resolveTheme(): MapTheme {
+    if (this.settings.mapTheme === 'day' || this.settings.mapTheme === 'night') return this.settings.mapTheme;
+    const where = this.navigator.getLastPosition() ?? (this.mapView ? this.mapView.getCenter() : { lat: 41.894, lng: 12.482 });
+    return isDark(new Date(), where.lat, where.lng) ? 'night' : 'day';
+  }
+
+  private applyTheme(): void {
+    this.mapView.setTheme(this.resolveTheme());
+  }
+
+  // ── Benvenuto (primo avvio) ──
+
+  private showOnboarding(): void {
+    this.onboardingStep = 0;
+    this.renderOnboardingStep();
+    document.getElementById('onboarding')!.classList.remove('hidden');
+  }
+
+  private renderOnboardingStep(): void {
+    document.querySelectorAll<HTMLElement>('.onboarding-step').forEach((el) => {
+      el.classList.toggle('hidden', Number(el.dataset.step) !== this.onboardingStep);
+    });
+    document.querySelectorAll<HTMLElement>('.onboarding-dots span').forEach((el, i) => {
+      el.classList.toggle('active', i === this.onboardingStep);
+    });
+    const last = this.onboardingStep === 2;
+    document.getElementById('btn-onb-next')!.textContent = last ? 'Attiva la posizione' : 'Avanti';
+    document.getElementById('btn-onb-skip')!.textContent = last ? 'Più tardi' : 'Salta';
+  }
+
+  private async nextOnboardingStep(): Promise<void> {
+    if (this.onboardingStep < 2) {
+      this.onboardingStep++;
+      this.renderOnboardingStep();
+      return;
+    }
+    await this.finishOnboarding(true);
+  }
+
+  private async finishOnboarding(askLocation: boolean): Promise<void> {
+    document.getElementById('onboarding')!.classList.add('hidden');
+    this.settings.onboardingDone = true;
+    await localStore.saveSettings(this.settings);
+    if (askLocation) {
+      // Richiesta del permesso con il contesto appena spiegato
+      this.getCurrentPosition()
+        .then((ll) => {
+          this.mapView.updateBikePosition(ll, 0, 0, false);
+          this.mapView.centerOn(ll, 15);
+          this.applyTheme();
+        })
+        .catch(() => this.toast('Posizione non concessa: potrai attivarla al primo “Pedala”.'));
+    }
   }
 
   private renderSheetContent(): void {
@@ -959,6 +1075,10 @@ export class AppController {
         <div class="hint">Calcolate sul telefono dalle tue uscite. In classifica contano solo quelle depositate.</div>
       </div>
       <div class="card">
+        <strong>Traguardi</strong>
+        <div class="badge-grid">${renderAchievements(this.rides)}</div>
+      </div>
+      <div class="card">
         <div class="ride-row-head">
           <strong>Classifica formiche cicliste</strong>
           <div class="chip-row">
@@ -1058,6 +1178,15 @@ export class AppController {
           <input id="inp-voice" type="checkbox" ${this.settings.voiceEnabled ? 'checked' : ''} style="width:auto" />
           <span>Guida vocale di svolta (abbassa la radio mentre parla)</span>
         </label>
+        <label class="field">
+          <span>Mappa</span>
+          <select id="inp-theme">
+            <option value="auto" ${this.settings.mapTheme === 'auto' ? 'selected' : ''}>Automatica (scura dal tramonto all’alba)</option>
+            <option value="day" ${this.settings.mapTheme === 'day' ? 'selected' : ''}>Sempre chiara</option>
+            <option value="night" ${this.settings.mapTheme === 'night' ? 'selected' : ''}>Sempre scura</option>
+          </select>
+        </label>
+        <button id="btn-replay-onboarding" class="btn-secondary">Rivedi l’introduzione</button>
       </div>
 
       <div class="card">
@@ -1123,6 +1252,13 @@ export class AppController {
         this.toast(err instanceof Error ? err.message : 'Codice non valido');
       }
     });
+
+    document.getElementById('inp-theme')!.addEventListener('change', async (e) => {
+      this.settings.mapTheme = (e.target as HTMLSelectElement).value as AppSettings['mapTheme'];
+      await localStore.saveSettings(this.settings);
+      this.applyTheme();
+    });
+    document.getElementById('btn-replay-onboarding')!.addEventListener('click', () => this.showOnboarding());
 
     document.getElementById('inp-trim')!.addEventListener('input', (e) => {
       document.getElementById('trim-val')!.textContent = `${(e.target as HTMLInputElement).value} m`;
@@ -1597,6 +1733,56 @@ function renderLeaderboard(lb: Leaderboard): string {
     <details class="lb-details"><summary>Uscite e celle pioniere</summary>
       <table class="lb-table"><thead><tr><th>Formica</th><th>Uscite</th><th>Pioniere</th></tr></thead><tbody>${table}</tbody></table>
     </details>`;
+}
+
+interface Achievement {
+  icon: string;
+  title: string;
+  desc: string;
+  done: boolean;
+}
+
+/** Traguardi calcolati sul telefono dalle proprie uscite (il lato "gioco", senza dati al server). */
+function computeAchievements(rides: RideRecord[]): Achievement[] {
+  const closed = rides.filter((r) => r.status !== 'review');
+  const deposited = rides.filter((r) => r.status === 'deposited');
+  const km = closed.reduce((n, r) => n + r.distanceM, 0) / 1000;
+  const pioneer = deposited.reduce((n, r) => n + (r.pioneerCells || 0), 0);
+  const night = closed.some((r) => {
+    const h = new Date(r.startedAt).getHours();
+    return h >= 21 || h < 6;
+  });
+  const dawn = closed.some((r) => {
+    const h = new Date(r.startedAt).getHours();
+    return h >= 5 && h < 7;
+  });
+  const rated = deposited.some((r) => r.quality !== 1);
+  return [
+    { icon: '🐣', title: 'Prima uscita', desc: 'Registra la tua prima uscita', done: closed.length >= 1 },
+    { icon: '🐜', title: 'Prima traccia', desc: 'Deposita i feromoni di un’uscita', done: deposited.length >= 1 },
+    { icon: '🧭', title: 'Formica esploratrice', desc: 'Passa per primə in una cella', done: pioneer >= 1 },
+    { icon: '🗺️', title: 'Formica cartografa', desc: '100 celle pioniere', done: pioneer >= 100 },
+    { icon: '🚲', title: '10 km', desc: '10 km registrati', done: km >= 10 },
+    { icon: '🛣️', title: '100 km', desc: '100 km registrati', done: km >= 100 },
+    { icon: '🌍', title: '1000 km', desc: '1000 km registrati', done: km >= 1000 },
+    { icon: '🔁', title: 'Costanza', desc: '10 uscite', done: closed.length >= 10 },
+    { icon: '🌙', title: 'Formica notturna', desc: 'Un’uscita partita dopo le 21', done: night },
+    { icon: '🌅', title: 'Alba in sella', desc: 'Un’uscita partita tra le 5 e le 7', done: dawn },
+    { icon: '⭐', title: 'Occhio critico', desc: 'Valuta un percorso ottimo o sconsigliato', done: rated },
+  ];
+}
+
+function renderAchievements(rides: RideRecord[]): string {
+  return computeAchievements(rides)
+    .map(
+      (a) => `
+      <div class="achv ${a.done ? 'done' : 'locked'}" title="${escapeAttr(a.desc)}">
+        <div class="achv-icon">${a.done ? a.icon : '🔒'}</div>
+        <div class="achv-title">${escapeHtml(a.title)}</div>
+        <div class="achv-desc">${escapeHtml(a.desc)}</div>
+      </div>`
+    )
+    .join('');
 }
 
 function rideTitle(r: RideRecord): string {

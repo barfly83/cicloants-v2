@@ -134,6 +134,10 @@ export interface AppSettings {
   emergencyLabel: string;
   voiceEnabled: boolean;
   radioVolume: number; // 0..1
+  /** Mappa scura: automatica (alba/tramonto del luogo), sempre chiara o sempre scura. */
+  mapTheme: 'auto' | 'day' | 'night';
+  /** Schermate di benvenuto già viste. */
+  onboardingDone: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -146,6 +150,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   emergencyLabel: 'Contatto di emergenza',
   voiceEnabled: true,
   radioVolume: 0.85,
+  mapTheme: 'auto',
+  onboardingDone: false,
 };
 
 export const POI_META: Record<PoiCategory, { label: string; icon: string; color: string }> = {
