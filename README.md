@@ -51,6 +51,17 @@ npx wrangler deploy
    - Output directory: `apps/web/dist`
    - Variabile d'ambiente: `VITE_API_BASE_URL=https://cicloants-api.<tuo-sottodominio>.workers.dev`
 
+## Deploy automatico (GitHub Actions)
+
+Il workflow [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) esegue automaticamente `npm test`, `npm run typecheck` e `npm run build` su ogni push/PR verso `main`.
+
+Su push verso `main`, se è presente il secret **`CLOUDFLARE_API_TOKEN`** nel repository (`CLOUDFLARE_ACCOUNT_ID` è già configurato), applica le eventuali nuove migrazioni D1, aggiorna il Worker **`cicloants-api`** e pubblica la PWA su **Cloudflare Pages** (`cicloants.pages.dev`).
+
+Permessi consigliati per il token API Cloudflare (User API Tokens → Create Custom Token):
+- `Account` → `Workers Scripts` → `Edit`
+- `Account` → `D1` → `Edit`
+- `Account` → `Cloudflare Pages` → `Edit`
+
 ## Note sulla privacy
 - Le tracce GPS **non** vengono mai inviate intere al server: il client rimuove automaticamente i primi e ultimi 300 m (`ENDPOINT_TRIM_METERS`) e invia solo celle aggregate **H3**.
 - Contatti SOS, bozze POI e storico personale restano confinati in `IndexedDB` sul dispositivo.
