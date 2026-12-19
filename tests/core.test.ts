@@ -341,3 +341,39 @@ test('renderMarkdown renders the theory doc without letting HTML through', () =>
   assert.ok(html.includes('<li>due</li>'));
   assert.ok(!html.includes('javascript:'));
 });
+
+// ── Profilo su più dispositivi e backup ──
+import { exportRecoveryCode, recoveryCodeAlias, recoveryCodeMatches } from '../apps/web/src/services/identity';
+import { buildBackup, parseBackup, ridesToMerge } from '../apps/web/src/services/transfer';
+
+test('codice profilo compatto: riconosce la stessa chiave e porta lo pseudonimo', async () => {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const priv = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const pub = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  const identity = { id: 'x', alias: 'barfly', publicKeyHash: 'h', publicKeyJwk: pub, privateKeyJwk: priv, createdAt: 1 };
+  const code = exportRecoveryCode(identity);
+  assert.ok(code.startsWith('CA2-'));
+  assert.ok(code.length < 400, `codice troppo lungo per un QR comodo: ${code.length}`);
+  assert.equal(recoveryCodeAlias(code), 'barfly');
+  assert.equal(recoveryCodeMatches(code, identity), true);
+  const other = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const otherPriv = await crypto.subtle.exportKey('jwk', other.privateKey);
+  assert.equal(recoveryCodeMatches(code, { ...identity, privateKeyJwk: otherPriv }), false);
+});
+
+test('backup: le uscite già presenti si saltano, quelle in coda tornano da decidere', () => {
+  const base = { startedAt: 1, endedAt: 2, points: [], distanceM: 1000, movingTimeSec: 60, quality: 1 as const, source: 'gps' as const };
+  const rides = [
+    { ...base, id: 'a', status: 'deposited' as const },
+    { ...base, id: 'b', status: 'pending' as const, pendingCells: ['8c1e8050c008dff'] },
+    { ...base, id: 'c', status: 'private' as const },
+  ];
+  const file = JSON.stringify(buildBackup('CA2-x', 'barfly', {} as never, rides, []));
+  const parsed = parseBackup(file);
+  const merged = ridesToMerge(parsed.rides, new Set(['c']));
+  assert.deepEqual(merged.map((r) => r.id), ['a', 'b']);
+  assert.equal(merged[1].status, 'review');
+  assert.equal(merged[1].pendingCells, undefined);
+  assert.throws(() => parseBackup('{"kind":"altro"}'));
+  assert.throws(() => parseBackup('non json'));
+});

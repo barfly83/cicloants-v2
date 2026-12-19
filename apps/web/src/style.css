@@ -950,3 +950,38 @@ input:focus, select:focus, textarea:focus {
 /* Notte: legenda e pillole leggermente più scure per non abbagliare */
 .map-night .map-legend { background: rgba(15, 23, 42, 0.88); color: #e2e8f0; }
 .map-night .brand { background: rgba(15, 23, 42, 0.92); color: #f1f5f9; }
+
+/* ── Profilo: QR e backup ───────────────────────────────────────── */
+.qr-box {
+  position: relative;
+  display: block;
+  width: min(300px, 80vw);
+  margin: 6px auto;
+  padding: 0;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  cursor: pointer;
+}
+.qr-box svg { display: block; width: 100%; height: auto; }
+.qr-box span { display: none; }
+.qr-box.qr-hidden svg { filter: blur(14px); }
+.qr-box.qr-hidden span {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  font-weight: 800;
+  color: var(--text, #0f172a);
+}
+.qr-video {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #0f172a;
+}
+details.more { margin-top: 8px; }
+details.more summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+details.more > * + * { margin-top: 8px; }

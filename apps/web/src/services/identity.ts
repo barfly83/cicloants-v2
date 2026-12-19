@@ -77,11 +77,12 @@ export async function signNonce(identity: AnonIdentity, nonce: string): Promise<
 }
 
 export function exportRecoveryCode(identity: AnonIdentity): string {
+  // Compatto (sta in un QR leggibile da schermo): la chiave pubblica si ricava dalla privata (x, y).
+  const k = identity.privateKeyJwk;
   const payload = JSON.stringify({
     v: 2,
     alias: identity.alias,
-    pub: identity.publicKeyJwk,
-    priv: identity.privateKeyJwk,
+    priv: { kty: k.kty, crv: k.crv, x: k.x, y: k.y, d: k.d },
     createdAt: identity.createdAt,
   });
   return `CA2-${bytesToBase64Url(new TextEncoder().encode(payload))}`;
@@ -96,10 +97,13 @@ export async function importRecoveryCode(code: string): Promise<AnonIdentity> {
   const parsed = JSON.parse(json) as {
     v: number;
     alias: string;
-    pub: JsonWebKey;
+    pub?: JsonWebKey;
     priv: JsonWebKey;
     createdAt?: number;
   };
+  if (!parsed.pub && parsed.priv) {
+    parsed.pub = { kty: parsed.priv.kty, crv: parsed.priv.crv, x: parsed.priv.x, y: parsed.priv.y };
+  }
   if (parsed.v !== 2 || !parsed.pub?.x || !parsed.priv?.d) {
     throw new Error('Codice di recupero incompleto o danneggiato');
   }
@@ -123,4 +127,26 @@ export async function importRecoveryCode(code: string): Promise<AnonIdentity> {
   };
   await localStore.saveIdentity(identity);
   return identity;
+}
+
+/** Vero se il codice di recupero contiene la stessa chiave di `identity` (alias a parte). */
+export function recoveryCodeMatches(code: string, identity: AnonIdentity): boolean {
+  try {
+    const clean = code.trim();
+    if (!clean.startsWith('CA2-')) return false;
+    const parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(clean.slice(4)))) as { priv?: JsonWebKey };
+    return !!parsed.priv?.d && parsed.priv.d === identity.privateKeyJwk.d;
+  } catch {
+    return false;
+  }
+}
+
+/** Pseudonimo scritto nel codice (per chiedere conferma prima di adottarlo). */
+export function recoveryCodeAlias(code: string): string {
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(code.trim().slice(4)))) as { alias?: string };
+    return String(parsed.alias || 'Formica');
+  } catch {
+    return 'Formica';
+  }
 }

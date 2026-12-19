@@ -11,7 +11,7 @@
     "dev": "npm --workspace=apps/web run dev",
     "build": "npm --workspace=apps/web run build",
     "typecheck": "npm --workspace=apps/web run typecheck && npm --workspace=backend run typecheck",
-    "test": "node_modules/.bin/esbuild tests/core.test.ts --bundle --platform=node --format=esm --outfile=/tmp/cicloants-core.test.mjs && node --test /tmp/cicloants-core.test.mjs",
+    "test": "node_modules/.bin/esbuild tests/core.test.ts --bundle --platform=node --format=esm --define:import.meta.env={} --outfile=/tmp/cicloants-core.test.mjs && node --test /tmp/cicloants-core.test.mjs",
     "backend:dev": "npm --workspace=backend run dev",
     "backend:deploy": "npm --workspace=backend run deploy",
     "backend:db:migrate:local": "npm --workspace=backend run db:migrate:local",

@@ -41,6 +41,9 @@
     <!-- Feedback tattile (POI al volo, SOS) e schermo acceso sul manubrio -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Fotocamera: solo per leggere il QR del profilo -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Posizione + servizio in primo piano + notifiche: dichiarati dal plugin
          @capacitor-community/background-geolocation e uniti automaticamente al manifest. -->
 </manifest>

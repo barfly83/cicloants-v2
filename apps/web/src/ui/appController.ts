@@ -1,9 +1,10 @@
 import teoriaMd from '../../../../docs/teoria.md?raw';
 import { encodePlusCode, formatDistance, formatDuration, haversineM } from '../core/geo';
-import { downloadTextFile, parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
+import { parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
 import { isDark } from '../core/sun';
+import { buildBackup, parseBackup, qrSvg, ridesToMerge, saveTextFile, scanQr } from '../services/transfer';
 import { cleanTrack, trackStats } from '../core/track';
 import type {
   ActiveRide,
@@ -28,6 +29,8 @@ import {
   exportRecoveryCode,
   generateIdentity,
   importRecoveryCode,
+  recoveryCodeAlias,
+  recoveryCodeMatches,
   loadOrCreateIdentity,
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
@@ -382,7 +385,7 @@ export class AppController {
       ride: 'Pedala',
       rides: 'Le tue uscite',
       colony: 'Formicaio',
-      profile: 'Identità anonima & Impostazioni',
+      profile: 'Profilo e impostazioni',
       info: 'Come funziona',
     };
     document.getElementById('sheet-title')!.textContent = titles[tab];
@@ -635,7 +638,7 @@ export class AppController {
       });
       card.querySelector('[data-gpx]')!.addEventListener('click', () => {
         const slug = r.id.replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
-        downloadTextFile(`cicloants-${slug}.gpx`, routeToGpx(r));
+        void saveTextFile(`cicloants-${slug}.gpx`, routeToGpx(r), 'application/gpx+xml');
         this.toast('Percorso esportato in GPX.');
       });
       card.querySelector('[data-go]')!.addEventListener('click', () => {
@@ -858,7 +861,7 @@ export class AppController {
     el.querySelector('[data-act="gpx"]')!.addEventListener('click', () => {
       const d = new Date(r.startedAt);
       const stamp = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}_${pad2(d.getHours())}${pad2(d.getMinutes())}`;
-      downloadTextFile(`cicloants-uscita-${stamp}.gpx`, trackToGpx(rideTitle(r), r.points));
+      void saveTextFile(`cicloants-uscita-${stamp}.gpx`, trackToGpx(rideTitle(r), r.points), 'application/gpx+xml');
       this.toast('Traccia completa esportata (contiene anche partenza e arrivo: condividila con attenzione).');
     });
     el.querySelector('[data-act="delete"]')!.addEventListener('click', async () => {
@@ -1088,14 +1091,7 @@ export class AppController {
         </div>
         <div id="leaderboard-box" class="hint">Caricamento…</div>
       </div>
-      <div class="card">
-        <strong>Il tuo nome in classifica</strong>
-        <div class="search-row">
-          <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
-          <button id="btn-save-alias" class="btn-secondary">Salva</button>
-        </div>
-        <div class="hint">Solo uno pseudonimo: nessun dato personale. Il server conosce di te solo i totali (km, uscite, celle).</div>
-      </div>
+      <p class="hint">In classifica sei <strong>${escapeHtml(this.identity.alias)}</strong>. Nome e dispositivi collegati si gestiscono dal <a href="#" id="lnk-profile">Profilo</a>.</p>
     `;
 
     body.querySelectorAll<HTMLButtonElement>('[data-period]').forEach((b) =>
@@ -1104,7 +1100,10 @@ export class AppController {
         this.renderSheetContent();
       })
     );
-    body.querySelector('#btn-save-alias')!.addEventListener('click', () => void this.saveAlias());
+    body.querySelector('#lnk-profile')!.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.openSheet('profile');
+    });
 
     const box = body.querySelector('#leaderboard-box') as HTMLElement;
     if (this.sync.mode !== 'remote') {
@@ -1119,6 +1118,144 @@ export class AppController {
     } catch (err) {
       box.textContent = err instanceof Error ? err.message : 'Classifica non disponibile';
     }
+  }
+
+  // ── Profilo su più dispositivi e backup ──
+
+  private openModal(html: string): HTMLElement {
+    const card = document.getElementById('modal-card')!;
+    card.innerHTML = html;
+    document.getElementById('modal')!.classList.remove('hidden');
+    return card;
+  }
+
+  private closeModal(): void {
+    document.getElementById('modal')!.classList.add('hidden');
+    document.getElementById('modal-card')!.innerHTML = '';
+  }
+
+  private showProfileQr(): void {
+    const code = exportRecoveryCode(this.identity);
+    const card = this.openModal(`
+      <h2>Il QR del tuo profilo</h2>
+      <p>Inquadralo dall'altro dispositivo con <b>Profilo → Inquadra QR</b>: diventerà <b>${escapeHtml(this.identity.alias)}</b>.</p>
+      <p class="hint">⚠️ Chi inquadra questo codice può pedalare a nome tuo. Mostralo solo ai tuoi dispositivi.</p>
+      <button class="qr-box qr-hidden" id="qr-box" aria-label="Tocca per mostrare il QR">${qrSvg(code)}<span>Tocca per mostrare</span></button>
+      <div class="btn-row"><button id="btn-modal-close" class="btn-primary">Fatto</button></div>`);
+    card.querySelector('#qr-box')!.addEventListener('click', (e) => (e.currentTarget as HTMLElement).classList.remove('qr-hidden'));
+    card.querySelector('#btn-modal-close')!.addEventListener('click', () => this.closeModal());
+  }
+
+  private async scanProfileQr(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.toast('Fotocamera non disponibile qui: usa “Senza fotocamera” e incolla il codice.');
+      return;
+    }
+    const abort = new AbortController();
+    const card = this.openModal(`
+      <h2>Inquadra il QR</h2>
+      <p class="hint">Sull'altro dispositivo: Profilo → Mostra QR, poi tocca il riquadro per scoprirlo.</p>
+      <video class="qr-video" muted></video>
+      <div class="btn-row"><button id="btn-modal-close" class="btn-secondary">Annulla</button></div>`);
+    card.querySelector('#btn-modal-close')!.addEventListener('click', () => {
+      abort.abort();
+      this.closeModal();
+    });
+    try {
+      const text = await scanQr(card.querySelector('video')!, abort.signal);
+      this.closeModal();
+      await this.adoptProfileCode(text);
+    } catch (err) {
+      if (abort.signal.aborted) return;
+      this.closeModal();
+      const denied = err instanceof DOMException && err.name === 'NotAllowedError';
+      this.toast(denied ? 'Serve il permesso della fotocamera per leggere il QR.' : 'Fotocamera non disponibile.');
+    }
+  }
+
+  /** Adotta su questo dispositivo il profilo contenuto in un codice CA2-…, dopo conferma. */
+  private async adoptProfileCode(code: string): Promise<boolean> {
+    const clean = code.trim();
+    if (!clean.startsWith('CA2-')) {
+      this.toast('Questo non è un codice profilo di CicloAnts.');
+      return false;
+    }
+    if (recoveryCodeMatches(clean, this.identity)) {
+      this.toast('Questo dispositivo usa già questo profilo.');
+      return false;
+    }
+    const alias = recoveryCodeAlias(clean);
+    const ok = confirm(
+      `Usare qui il profilo «${alias}»?\n\n` +
+        `Il profilo attuale «${this.identity.alias}» verrà sostituito su questo dispositivo: ` +
+        `le uscite salvate qui restano, ma da ora i depositi andranno a «${alias}».`
+    );
+    if (!ok) return false;
+    try {
+      this.identity = await importRecoveryCode(clean);
+      this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
+      this.renderSheetContent();
+      this.toast(`Ora sei «${this.identity.alias}» anche qui.`);
+      return true;
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'Codice non valido');
+      return false;
+    }
+  }
+
+  private async exportBackup(): Promise<void> {
+    const backup = buildBackup(
+      exportRecoveryCode(this.identity),
+      this.identity.alias,
+      this.settings,
+      await localStore.getAllRides(),
+      await localStore.getAllPoiDrafts()
+    );
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    try {
+      await saveTextFile(`cicloants-backup-${stamp}.json`, JSON.stringify(backup), 'application/json');
+      this.toast(`Backup pronto: ${backup.rides.length} uscite.`);
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'Esportazione non riuscita');
+    }
+  }
+
+  private async importBackup(file: File): Promise<void> {
+    let backup;
+    try {
+      backup = parseBackup(await file.text());
+    } catch (err) {
+      this.toast(err instanceof Error ? err.message : 'File non valido');
+      return;
+    }
+    const existing = await localStore.getAllRides();
+    const newRides = ridesToMerge(backup.rides, new Set(existing.map((r) => r.id)));
+    const existingPoi = new Set((await localStore.getAllPoiDrafts()).map((p) => p.id));
+    const newPoi = backup.poiDrafts.filter((p) => !existingPoi.has(p.id));
+    const sameProfile = !backup.identityCode || recoveryCodeMatches(backup.identityCode, this.identity);
+    const when = backup.exportedAt ? new Date(backup.exportedAt).toLocaleDateString('it-IT') : '';
+
+    if (!confirm(`Backup del ${when}: ${newRides.length} uscite nuove da aggiungere (${backup.rides.length - newRides.length} già presenti). Procedere?`)) {
+      return;
+    }
+    for (const r of newRides) await localStore.saveRide(r);
+    for (const p of newPoi) await localStore.savePoiDraft(p);
+    // Impostazioni: si tengono server e benvenuto di questo dispositivo
+    this.settings = {
+      ...this.settings,
+      ...backup.settings,
+      apiBaseUrl: this.settings.apiBaseUrl,
+      onboardingDone: true,
+    };
+    await localStore.saveSettings(this.settings);
+
+    this.rides = await localStore.getAllRides();
+    this.updateRidesBadge();
+    this.renderSheetContent();
+    this.toast(`${newRides.length} uscite ripristinate.`);
+
+    if (!sameProfile) await this.adoptProfileCode(backup.identityCode);
   }
 
   private async saveAlias(): Promise<void> {
@@ -1150,18 +1287,44 @@ export class AppController {
   private renderProfileSheet(body: HTMLElement): void {
     body.innerHTML = `
       <div class="card">
-        <strong>Identità anonima (zero dati personali)</strong>
-        <div class="hint">Pseudonimo: <strong>${escapeHtml(this.identity.alias)}</strong> (si cambia dal Formicaio)</div>
-        <div class="hint">Impronta pubblica: <code>${this.identity.publicKeyHash.slice(0, 20)}…</code></div>
-        <p class="hint">Nessuna email, nessuna password, nessun dato personale inviato al server. La chiave privata ECDSA P-256 resta solo su questo dispositivo.</p>
-        <div class="btn-row">
-          <button id="btn-copy-recovery" class="btn-secondary">Copia codice recupero</button>
-          <button id="btn-new-identity" class="btn-danger">Nuova identità</button>
-        </div>
+        <strong>Il tuo nome in classifica</strong>
         <div class="search-row">
-          <input id="inp-import-code" type="text" placeholder="Importa codice CA2-..." />
-          <button id="btn-import-code" class="btn-secondary">Importa</button>
+          <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
+          <button id="btn-save-alias" class="btn-secondary">Salva</button>
         </div>
+        <p class="hint">Solo uno pseudonimo, da 3 a 24 caratteri. Nessuna email, nessuna password: il profilo è una chiave anonima che vive su questo dispositivo, e il server conosce di te solo i totali (km, uscite, celle). Impronta: <code>${this.identity.publicKeyHash.slice(0, 12)}…</code></p>
+      </div>
+
+      <div class="card">
+        <strong>Stesso profilo su più dispositivi</strong>
+        <p class="hint">Ogni dispositivo nasce con un profilo suo. Per unirli: sul dispositivo col profilo da tenere premi <b>Mostra QR</b>, sull'altro premi <b>Inquadra QR</b>.</p>
+        <div class="btn-row">
+          <button id="btn-show-qr" class="btn-secondary">Mostra QR</button>
+          <button id="btn-scan-qr" class="btn-secondary">Inquadra QR</button>
+        </div>
+        <details class="more">
+          <summary>Senza fotocamera</summary>
+          <div class="btn-row"><button id="btn-copy-recovery" class="btn-secondary">Copia il codice del profilo</button></div>
+          <div class="search-row">
+            <input id="inp-import-code" type="text" placeholder="Incolla un codice CA2-…" />
+            <button id="btn-import-code" class="btn-secondary">Usa</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <strong>Backup</strong>
+        <p class="hint">Un unico file con profilo, uscite, segnalazioni in bozza e impostazioni: per reinstallare l'app o cambiare telefono senza perdere nulla. Contiene la tua chiave: tienilo in un posto tuo.</p>
+        <div class="btn-row">
+          <button id="btn-export-all" class="btn-secondary">Esporta tutto</button>
+          <button id="btn-import-all" class="btn-secondary">Importa backup</button>
+        </div>
+        <input id="inp-backup-file" type="file" accept=".json,application/json" hidden />
+        <details class="more">
+          <summary>Ricomincia da zero</summary>
+          <p class="hint">Crea un profilo nuovo su questo dispositivo. Il vecchio resta in classifica ma non potrai più usarlo, se non hai un backup o il suo QR.</p>
+          <button id="btn-new-identity" class="btn-danger">Nuovo profilo</button>
+        </details>
       </div>
 
       <div class="card">
@@ -1223,6 +1386,18 @@ export class AppController {
       </div>
     `;
 
+    document.getElementById('btn-save-alias')!.addEventListener('click', () => void this.saveAlias());
+    document.getElementById('btn-show-qr')!.addEventListener('click', () => this.showProfileQr());
+    document.getElementById('btn-scan-qr')!.addEventListener('click', () => void this.scanProfileQr());
+    document.getElementById('btn-export-all')!.addEventListener('click', () => void this.exportBackup());
+    const fileInput = document.getElementById('inp-backup-file') as HTMLInputElement;
+    document.getElementById('btn-import-all')!.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      fileInput.value = '';
+      if (f) void this.importBackup(f);
+    });
+
     document.getElementById('btn-copy-recovery')!.addEventListener('click', async () => {
       const code = exportRecoveryCode(this.identity);
       try {
@@ -1234,23 +1409,16 @@ export class AppController {
     });
 
     document.getElementById('btn-new-identity')!.addEventListener('click', async () => {
-      if (!confirm('Generare una nuova identità anonima? Salva prima il codice di recupero se vuoi mantenere la vecchia.')) return;
+      if (!confirm('Creare un profilo nuovo? Senza backup o QR del profilo attuale, non potrai più tornarci.')) return;
       this.identity = await generateIdentity();
       this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
       this.renderSheetContent();
       this.toast(`Nuova identità creata: ${this.identity.alias}`);
     });
 
-    document.getElementById('btn-import-code')!.addEventListener('click', async () => {
+    document.getElementById('btn-import-code')!.addEventListener('click', () => {
       const code = (document.getElementById('inp-import-code') as HTMLInputElement).value;
-      try {
-        this.identity = await importRecoveryCode(code);
-        this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
-        this.renderSheetContent();
-        this.toast(`Identità ripristinata: ${this.identity.alias}`);
-      } catch (err) {
-        this.toast(err instanceof Error ? err.message : 'Codice non valido');
-      }
+      void this.adoptProfileCode(code);
     });
 
     document.getElementById('inp-theme')!.addEventListener('change', async (e) => {
