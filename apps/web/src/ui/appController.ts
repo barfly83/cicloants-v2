@@ -195,6 +195,8 @@ export class AppController {
     document.getElementById('btn-onb-next')!.addEventListener('click', () => void this.nextOnboardingStep());
     document.getElementById('btn-onb-skip')!.addEventListener('click', () => void this.finishOnboarding(false));
     document.getElementById('btn-info')!.addEventListener('click', () => this.openSheet('info'));
+    document.getElementById('btn-theme')!.addEventListener('click', () => void this.toggleTheme());
+    this.updateThemeButton();
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
     document.getElementById('btn-pause-ride')!.addEventListener('click', () => this.togglePause());
     document.getElementById('btn-stop-ride')!.addEventListener('click', () => this.handleStopTap());
@@ -468,6 +470,30 @@ export class AppController {
 
   private applyTheme(): void {
     this.mapView.setTheme(this.resolveTheme());
+    this.updateThemeButton();
+  }
+
+  /** Il pulsante mostra il tema in cui si passerà: ☀️ se ora è scura, 🌙 se è chiara. */
+  private updateThemeButton(): void {
+    const btn = document.getElementById('btn-theme');
+    if (!btn || !this.mapView) return;
+    const night = this.mapView.getTheme() === 'night';
+    btn.textContent = night ? '☀️' : '🌙';
+    btn.title = night ? 'Passa alla mappa chiara' : 'Passa alla mappa scura';
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  /** Scelta a mano dal pulsante sulla mappa: resta finché non si torna su "Automatica" (Profilo). */
+  private async toggleTheme(): Promise<void> {
+    const next: MapTheme = this.mapView.getTheme() === 'night' ? 'day' : 'night';
+    const wasAuto = this.settings.mapTheme === 'auto';
+    this.settings.mapTheme = next;
+    await localStore.saveSettings(this.settings);
+    this.applyTheme();
+    if (this.activeTab === 'profile') this.renderSheetContent();
+    if (wasAuto) {
+      this.toast(`Mappa ${next === 'night' ? 'scura' : 'chiara'} fissa. Per tornare all'automatica: Profilo → Mappa.`, 4500);
+    }
   }
 
   // ── Benvenuto (primo avvio) ──
