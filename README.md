@@ -2,6 +2,8 @@
 
 Navigazione ciclistica collaborativa basata su **intelligenza collettiva (feromoni / ACO)**, progettata per essere **libera, anonima (zero dati personali)**, **senza abbonamenti** e pensata per uno **smartphone montato sul manubrio**.
 
+- **App live (PWA):** https://cicloants.pages.dev/
+- **API live (Worker + D1 `WEUR`):** https://cicloants-api.cicloants.workers.dev/api/health
 - **Frontend (PWA):** Vite + TypeScript + MapLibre GL JS (vista 3D *course-up* centrata sulla bici)
 - **Backend:** Cloudflare Workers + D1 SQLite (0 €, **nessuna pausa per inattività**) dietro interfaccia astratta `SyncAdapter`
 - **Identità:** Chiave crittografica anonima **ECDSA P-256** generata in locale (zero email, zero password, codice di recupero esportabile)
