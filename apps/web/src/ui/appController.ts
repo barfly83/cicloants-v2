@@ -354,10 +354,14 @@ export class AppController {
       if (this.sosHoldTimer) {
         window.clearTimeout(this.sosHoldTimer);
         this.sosHoldTimer = null;
+        return true; // rilasciato prima del tempo
       }
+      return false;
     };
     sosBtn.addEventListener('pointerdown', startHold);
-    sosBtn.addEventListener('pointerup', cancelHold);
+    sosBtn.addEventListener('pointerup', () => {
+      if (cancelHold()) this.toast('Tieni premuto SOS per un secondo e mezzo.');
+    });
     sosBtn.addEventListener('pointerleave', cancelHold);
     sosBtn.addEventListener('pointercancel', cancelHold);
 

@@ -985,3 +985,6 @@ input:focus, select:focus, textarea:focus {
 details.more { margin-top: 8px; }
 details.more summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
 details.more > * + * { margin-top: 8px; }
+
+/* SOS: solo icona, più grande (si attiva tenendo premuto) */
+.btn-sos .hb-icon { font-size: 30px; }
