@@ -4,6 +4,7 @@ import { parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
 import { isDark } from '../core/sun';
+import { checkForUpdate, installedBuild, openApkDownload, RELEASE_PAGE, type UpdateInfo } from '../services/updates';
 import { buildBackup, parseBackup, qrSvg, ridesToMerge, saveTextFile, scanQr } from '../services/transfer';
 import { cleanTrack, trackStats } from '../core/track';
 import type {
@@ -34,7 +35,8 @@ import {
   loadOrCreateIdentity,
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
-import { planBikeRoutes, searchPlace } from '../services/routing';
+import { planBikeRoutes, planColonyRoute, searchPlace } from '../services/routing';
+import { colonyPlan } from '../core/corridor';
 import {
   PHEROMONE_UPLOAD_CHUNK,
   createSyncAdapter,
@@ -150,6 +152,11 @@ export class AppController {
       this.showOnboarding();
     }
     await this.checkInterruptedRide();
+    void this.maybeNotifyUpdate();
+    if (isNativeApp()) {
+      // "Apri l'app" vale anche quando torna in primo piano
+      void import('@capacitor/app').then(({ App }) => App.addListener('resume', () => void this.maybeNotifyUpdate()));
+    }
     void this.processPendingUploads();
     window.addEventListener('online', () => void this.processPendingUploads());
   }
@@ -624,6 +631,11 @@ export class AppController {
           <span>⛰️ +${r.elevationGainM} m</span>
           <span>🐜 ${Math.round(r.pheromoneScore * 100)}%</span>
         </div>
+        ${
+          r.trailM
+            ? `<div class="hint">${formatDistance(r.trailM)} sulle tracce della colonia, così come sono state pedalate: possono includere contromano, marciapiedi o passaggi che le mappe non conoscono. Valuta tu la strada.</div>`
+            : ''
+        }
         <div class="btn-row">
           <button class="btn-secondary" data-select="${r.id}">Vedi</button>
           <button class="btn-secondary" data-gpx="${r.id}">GPX</button>
@@ -657,8 +669,7 @@ export class AppController {
     }
     this.toast('Calcolo percorsi ciclabili con BRouter...');
     try {
-      const routes = await planBikeRoutes(this.startPoint, this.endPoint);
-      this.routeCells = await this.fetchCellsAlong(routes.flatMap((r) => r.coordinates));
+      const routes = await this.planWithColony(this.startPoint, this.endPoint);
       this.routes = rankRoutes(routes, this.routeCells, this.settings.alpha);
       this.selectedRoute = this.routes[0];
       this.mapView.setRoute(this.selectedRoute);
@@ -667,6 +678,32 @@ export class AppController {
     } catch (err) {
       this.toast(err instanceof Error ? err.message : 'Errore nel calcolo del percorso');
     }
+  }
+
+  /**
+   * Alternative BRouter + "Scia della colonia": un percorso in più che passa dalle strade più
+   * battute tra A e B, anche se nessuna alternativa di BRouter ci passa. Lascia in
+   * `this.routeCells` le celle della zona, per il punteggio α.
+   */
+  private async planWithColony(from: LatLng, to: LatLng): Promise<PlannedRoute[]> {
+    // Celle in tutta la zona tra A e B (con margine): la scia può correre parallela ai percorsi
+    const d = haversineM(from, to);
+    const padLat = Math.min(0.05, Math.max(0.006, (d * 0.35) / 111_000));
+    const padLng = padLat / Math.cos((((from.lat + to.lat) / 2) * Math.PI) / 180);
+    const corridorPts: LatLng[] = [
+      { lat: Math.min(from.lat, to.lat) - padLat, lng: Math.min(from.lng, to.lng) - padLng },
+      { lat: Math.max(from.lat, to.lat) + padLat, lng: Math.max(from.lng, to.lng) + padLng },
+    ];
+    const [routes, cells] = await Promise.all([planBikeRoutes(from, to), this.fetchCellsAlong(corridorPts)]);
+    this.routeCells = cells;
+
+    const colony = await planColonyRoute(colonyPlan(from, to, cells));
+    if (colony) {
+      const shortest = Math.min(...routes.map((r) => r.distanceM));
+      // Una scia che allunga troppo non è una scorciatoia della colonia: non la si propone
+      if (colony.distanceM <= shortest * 1.6 + 500) routes.push(colony);
+    }
+    return routes;
   }
 
   /** Celle feromone di dettaglio nella zona dei percorsi (per il punteggio α). */
@@ -1120,6 +1157,44 @@ export class AppController {
     }
   }
 
+  // ── Aggiornamenti dell'app Android ──
+
+  private async maybeNotifyUpdate(force = false): Promise<void> {
+    let info: UpdateInfo | null;
+    try {
+      info = await checkForUpdate(force);
+    } catch (err) {
+      if (force) this.toast(err instanceof Error ? err.message : 'Controllo non riuscito');
+      return;
+    }
+    if (!info) {
+      if (force) this.toast('Hai già l’ultima versione.');
+      return;
+    }
+    // Mai durante un'uscita: lo si ripropone alla prossima apertura
+    if (this.inRideMode && !force) return;
+    if (!document.getElementById('onboarding')!.classList.contains('hidden')) return;
+    this.showUpdateModal(info);
+  }
+
+  private showUpdateModal(info: UpdateInfo): void {
+    const when = info.publishedAt ? new Date(info.publishedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const card = this.openModal(`
+      <div class="onboarding-art">⬆️🐜</div>
+      <h2>Nuova versione disponibile</h2>
+      <p>È uscita la build <b>${info.latestBuild}</b>${when ? ` (${when})` : ''}; tu hai la <b>${info.installedBuild}</b>.</p>
+      <p class="hint">Si installa sopra quella attuale: uscite, profilo e impostazioni restano. Dopo il download tocca il file per installarlo.</p>
+      <div class="btn-row">
+        <button id="btn-upd-later" class="btn-secondary">Più tardi</button>
+        <button id="btn-upd-go" class="btn-primary">Scarica</button>
+      </div>`);
+    card.querySelector('#btn-upd-later')!.addEventListener('click', () => this.closeModal());
+    card.querySelector('#btn-upd-go')!.addEventListener('click', () => {
+      this.closeModal();
+      void openApkDownload(info.apkUrl);
+    });
+  }
+
   // ── Profilo su più dispositivi e backup ──
 
   private openModal(html: string): HTMLElement {
@@ -1312,6 +1387,16 @@ export class AppController {
         </details>
       </div>
 
+      ${
+        isNativeApp()
+          ? `<div class="card">
+        <strong>App</strong>
+        <p class="hint">Versione installata: build <b id="app-build">…</b>. All'apertura l'app ti avvisa se ne è uscita una nuova. <a href="${RELEASE_PAGE}" target="_blank" rel="noopener">Pagina dei download</a></p>
+        <div class="btn-row"><button id="btn-check-update" class="btn-secondary">Controlla aggiornamenti</button></div>
+      </div>`
+          : ''
+      }
+
       <div class="card">
         <strong>Backup</strong>
         <p class="hint">Un unico file con profilo, uscite, segnalazioni in bozza e impostazioni: per reinstallare l'app o cambiare telefono senza perdere nulla. Contiene la tua chiave: tienilo in un posto tuo.</p>
@@ -1387,6 +1472,11 @@ export class AppController {
     `;
 
     document.getElementById('btn-save-alias')!.addEventListener('click', () => void this.saveAlias());
+    document.getElementById('btn-check-update')?.addEventListener('click', () => void this.maybeNotifyUpdate(true));
+    void installedBuild().then((b) => {
+      const el = document.getElementById('app-build');
+      if (el) el.textContent = b === null ? '?' : String(b);
+    });
     document.getElementById('btn-show-qr')!.addEventListener('click', () => this.showProfileQr());
     document.getElementById('btn-scan-qr')!.addEventListener('click', () => void this.scanProfileQr());
     document.getElementById('btn-export-all')!.addEventListener('click', () => void this.exportBackup());
@@ -1796,9 +1886,8 @@ export class AppController {
   private async handleAutoReroute(from: LatLng, destination: LatLng): Promise<void> {
     this.toast('Fuori percorso: ricalcolo con BRouter...');
     try {
-      const routes = await planBikeRoutes(from, destination);
-      const cells = await this.fetchCellsAlong(routes.flatMap((r) => r.coordinates));
-      const rerouted = rankRoutes(routes, cells, this.settings.alpha);
+      const routes = await this.planWithColony(from, destination);
+      const rerouted = rankRoutes(routes, this.routeCells, this.settings.alpha);
       if (rerouted.length > 0 && this.inRideMode) {
         this.selectedRoute = rerouted[0];
         this.mapView.setRoute(rerouted[0]);

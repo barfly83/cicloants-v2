@@ -101,7 +101,9 @@ export interface RouteStep {
 export interface PlannedRoute {
   id: string;
   label: string;
-  source: 'brouter' | 'osrm';
+  source: 'brouter' | 'osrm' | 'colony';
+  /** Solo per la scia della colonia: metri percorsi sulle tracce stesse (non su strada). */
+  trailM?: number;
   coordinates: LatLng[];
   distanceM: number;
   durationSec: number;

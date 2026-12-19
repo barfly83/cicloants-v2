@@ -1,3 +1,4 @@
+import type { ColonyLeg } from '../core/corridor';
 import { angleDeltaDeg, bearingDeg, haversineM } from '../core/geo';
 import type { GeocodeResult, LatLng, PlannedRoute, RouteStep } from '../core/types';
 
@@ -247,4 +248,52 @@ export async function planBikeRoutes(from: LatLng, to: LatLng): Promise<PlannedR
   }
 
   return routes;
+}
+
+/**
+ * Percorso "Scia della colonia" (vedi core/corridor.ts): tratti sulla scia così come sono
+ * stati pedalati, raccordati su strada da BRouter (profilo trekking).
+ */
+export async function planColonyRoute(legs: ColonyLeg[]): Promise<PlannedRoute | null> {
+  if (legs.length === 0) return null;
+  const parts = await Promise.all(
+    legs.map(async (leg) => {
+      if (leg.kind === 'trail') {
+        const d = computeLength(leg.points);
+        return { coords: leg.points, distM: d, durSec: d / 4.2, elevM: 0 };
+      }
+      const direct = haversineM(leg.from, leg.to);
+      if (direct < 40) {
+        return { coords: [leg.from, leg.to], distM: direct, durSec: direct / 4.2, elevM: 0 };
+      }
+      const r = await fetchBrouterProfile(leg.from, leg.to, 'trekking', '').catch(() => null);
+      if (!r) return null;
+      return { coords: r.coordinates, distM: r.distanceM, durSec: r.durationSec, elevM: r.elevationGainM };
+    })
+  );
+  if (parts.some((p) => p === null)) return null;
+  const coordinates: LatLng[] = [];
+  let distM = 0;
+  let durSec = 0;
+  let elevM = 0;
+  for (const p of parts as Array<{ coords: LatLng[]; distM: number; durSec: number; elevM: number }>) {
+    coordinates.push(...(coordinates.length ? p.coords.slice(1) : p.coords));
+    distM += p.distM;
+    durSec += p.durSec;
+    elevM += p.elevM;
+  }
+  const trailM = legs.reduce((n, l) => n + (l.kind === 'trail' ? computeLength(l.points) : 0), 0);
+  return {
+    id: 'colony',
+    label: 'Scia della colonia 🐜',
+    source: 'colony',
+    coordinates,
+    distanceM: distM,
+    durationSec: durSec,
+    elevationGainM: Math.round(elevM),
+    pheromoneScore: 0,
+    combinedScore: 0,
+    trailM: Math.round(trailM),
+    steps: deriveStepsFromGeometry(coordinates, durSec),
+  };
 }

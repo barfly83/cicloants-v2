@@ -377,3 +377,27 @@ test('backup: le uscite già presenti si saltano, quelle in coda tornano da deci
   assert.throws(() => parseBackup('{"kind":"altro"}'));
   assert.throws(() => parseBackup('non json'));
 });
+
+// ── Scia della colonia ──
+import { colonyPlan } from '../apps/web/src/core/corridor';
+import { latLngToCell as llToCell } from 'h3-js';
+
+test('scia della colonia: segue una scia parallela invece della linea diretta', () => {
+  const from = { lat: 41.89, lng: 12.48 };
+  const to = { lat: 41.89, lng: 12.50 }; // ~1.66 km a est
+  const trailLat = 41.8915; // ~170 m a nord
+  const cells = new Map<string, { h3: string; weight: number; reportsCount: number; updatedAt: number }>();
+  for (let lng = 12.4825; lng <= 12.4975; lng += 0.00004) {
+    const h3 = llToCell(trailLat, lng, 12);
+    cells.set(h3, { h3, weight: 20, reportsCount: 10, updatedAt: Date.now() });
+  }
+  const legs = colonyPlan(from, to, [...cells.values()]);
+  const trail = legs.filter((l) => l.kind === 'trail');
+  assert.equal(trail.length, 1);
+  const pts = trail[0].kind === 'trail' ? trail[0].points : [];
+  assert.ok(pts.length > 20, `pochi punti: ${pts.length}`);
+  for (const p of pts) assert.ok(Math.abs(p.lat - trailLat) < 0.0002, `fuori scia: ${p.lat}`);
+  assert.equal(legs[0].kind, 'road');
+  assert.equal(legs[legs.length - 1].kind, 'road');
+  assert.deepEqual(colonyPlan(from, to, []), []);
+});

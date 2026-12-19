@@ -77,7 +77,17 @@ Il server applica l'evaporazione nel modo corretto: quando arriva un nuovo passa
 
 ## La scelta del percorso
 
-Quando chiedi un percorso da A a B, CicloAnts calcola fino a tre alternative con **BRouter**, che conosce le ciclabili di OpenStreetMap (profili *sicuro*, *equilibrato*, *veloce*). Poi le ordina mescolando due criteri:
+Quando chiedi un percorso da A a B, CicloAnts calcola fino a tre alternative con **BRouter**, che conosce le ciclabili di OpenStreetMap (profili *sicuro*, *equilibrato*, *veloce*), più una quarta: la **scia della colonia**.
+
+BRouter non sa nulla dei feromoni: se nessuna delle sue proposte passa dalla strada più battuta, scegliere tra quelle non basta. La scia della colonia nasce così:
+
+1. tra A e B si cerca il corridoio più conveniente su una griglia di celle da circa 70 m, dove attraversare una cella costa tanto meno quanto più è battuta (fino a un quinto di una cella vuota);
+2. i tratti del corridoio che corrono sulla scia si percorrono **cella per cella sulle tracce stesse**, con le celle da 10 m: il percorso passa dove hanno pedalato le formiche, anche contromano, sul marciapiede o in un passaggio che le mappe non conoscono. Un navigatore stradale lì farebbe il giro dell'isolato;
+3. solo i raccordi (dalla partenza alla scia, tra un tratto di scia e l'altro, dalla scia all'arrivo) li calcola BRouter.
+
+La scheda del percorso dice quanti km corrono sulle tracce: sono una proposta della colonia, non una garanzia, e la strada la valuti tu. Se la scia allunga di oltre il 60% rispetto al percorso più corto, non viene proposta.
+
+Poi tutte le alternative si ordinano mescolando due criteri:
 
 ```
 punteggio = (1 − α) · punteggio_distanza + α · punteggio_feromoni
