@@ -228,9 +228,9 @@ function computeLength(coords: LatLng[]): number {
  */
 export async function planBikeRoutes(from: LatLng, to: LatLng): Promise<PlannedRoute[]> {
   const jobs = await Promise.allSettled([
-    fetchBrouterProfile(from, to, 'safety', 'Sicuro (ciclabili e vie tranquille)'),
-    fetchBrouterProfile(from, to, 'trekking', 'Equilibrato (trekking)'),
-    fetchBrouterProfile(from, to, 'fastbike', 'Veloce (strada)'),
+    fetchBrouterProfile(from, to, 'safety', 'Sicuro: ciclabili e vie tranquille'),
+    fetchBrouterProfile(from, to, 'trekking', 'Equilibrato'),
+    fetchBrouterProfile(from, to, 'fastbike', 'Veloce: strade principali'),
   ]);
 
   const unique = new Map<string, PlannedRoute>();
