@@ -90,6 +90,17 @@ jobs:
           name: web-dist
           path: apps/web/dist
 
+      - name: Verify Cloudflare API token
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          echo "Token length: ${#CLOUDFLARE_API_TOKEN}"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/tokens/verify" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
+          echo ""
+          curl -sS "https://api.cloudflare.com/client/v4/user/tokens/verify" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
+          echo ""
+
       - name: Apply D1 remote migrations
         if: steps.check_secrets.outputs.ready == 'true'
         run: npx --workspace=backend wrangler d1 migrations apply cicloants-db --remote
