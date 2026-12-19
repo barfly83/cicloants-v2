@@ -1287,7 +1287,7 @@ export class AppController {
   private renderProfileSheet(body: HTMLElement): void {
     body.innerHTML = `
       <div class="card">
-        <strong>Il tuo nome in classifica</strong>
+        <strong>Il tuo nome su CicloAnts</strong>
         <div class="search-row">
           <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
           <button id="btn-save-alias" class="btn-secondary">Salva</button>
