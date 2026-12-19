@@ -122,6 +122,7 @@ export class AppController {
   private repositioningDraftId: string | null = null;
   private boundsTimer: number | null = null;
   private sheetSize: SheetSize = 'half';
+  private webUpdateReady = false;
   private onboardingStep = 0;
 
   async init(): Promise<void> {
@@ -153,6 +154,13 @@ export class AppController {
     }
     await this.checkInterruptedRide();
     void this.maybeNotifyUpdate();
+    window.addEventListener('cicloants:web-update', () => {
+      this.webUpdateReady = true;
+      this.maybeShowWebUpdate();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.maybeShowWebUpdate();
+    });
     if (isNativeApp()) {
       // "Apri l'app" vale anche quando torna in primo piano
       void import('@capacitor/app').then(({ App }) => App.addListener('resume', () => void this.maybeNotifyUpdate()));
@@ -1179,6 +1187,23 @@ export class AppController {
     if (this.inRideMode && !force) return;
     if (!document.getElementById('onboarding')!.classList.contains('hidden')) return;
     this.showUpdateModal(info);
+  }
+
+  /** Sito: è arrivata una versione nuova, ma la pagina aperta usa ancora la vecchia. */
+  private maybeShowWebUpdate(): void {
+    if (!this.webUpdateReady || this.inRideMode) return; // durante un'uscita non si ricarica
+    if (!document.getElementById('modal')!.classList.contains('hidden')) return;
+    this.webUpdateReady = false;
+    const card = this.openModal(`
+      <div class="onboarding-art">⬆️🐜</div>
+      <h2>Nuova versione di CicloAnts</h2>
+      <p>Ricarica la pagina per usarla. Uscite e profilo restano.</p>
+      <div class="btn-row">
+        <button id="btn-web-later" class="btn-secondary">Più tardi</button>
+        <button id="btn-web-reload" class="btn-primary">Ricarica</button>
+      </div>`);
+    card.querySelector('#btn-web-later')!.addEventListener('click', () => this.closeModal());
+    card.querySelector('#btn-web-reload')!.addEventListener('click', () => window.location.reload());
   }
 
   private showUpdateModal(info: UpdateInfo): void {
