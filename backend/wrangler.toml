@@ -1,0 +1,12 @@
+name = "cicloants-api"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[vars]
+ALLOWED_ORIGIN = "*"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cicloants-db"
+database_id = "6925399c-cf7b-47e6-b1a5-10a9b40cb5f9"
+migrations_dir = "migrations"

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#0f766e" />
+    <meta name="description" content="CicloAnts v2 — Navigazione ciclistica 3D anonima, libera e collaborativa." />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <title>CicloAnts — Navigazione Ciclistica</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="map" aria-label="Mappa navigazione"></div>
+
+      <!-- Banner svolta ad alto contrasto (visibile in modalità Pedala) -->
+      <header id="nav-banner" class="nav-banner hidden" role="status" aria-live="polite">
+        <div id="nav-arrow" class="nav-arrow">↑</div>
+        <div class="nav-banner-text">
+          <div id="nav-turn-dist" class="nav-turn-dist">—</div>
+          <div id="nav-instruction" class="nav-instruction">Pronto a partire</div>
+        </div>
+        <button id="btn-stop-ride" class="btn-stop-ride" title="Termina giro" aria-label="Termina giro">Stop</button>
+      </header>
+
+      <!-- Barra avviso fuori percorso -->
+      <div id="offroute-pill" class="offroute-pill hidden">Fuori percorso — rientra sulla linea</div>
+
+      <!-- Pillola stato rapido in alto (solo fuori modalità Pedala) -->
+      <div id="top-bar" class="top-bar">
+        <div class="brand">
+          <img src="./icons/icon.svg" alt="" width="28" height="28" />
+          <span>CicloAnts</span>
+          <span id="sync-badge" class="badge badge-local">Locale</span>
+        </div>
+        <button id="btn-locate" class="icon-fab" title="La mia posizione" aria-label="Centra sulla mia posizione">◎</button>
+      </div>
+
+      <!-- Pannello scorrevole / schede (Pianifica, Bozze, Profilo) -->
+      <section id="sheet" class="sheet hidden" aria-label="Pannello app">
+        <div class="sheet-header">
+          <h2 id="sheet-title">Pianifica</h2>
+          <button id="btn-close-sheet" class="icon-btn" aria-label="Chiudi pannello">✕</button>
+        </div>
+        <div id="sheet-body" class="sheet-body"></div>
+      </section>
+
+      <!-- Comandi rapidi da manubrio (visibili in modalità Pedala) -->
+      <div id="ride-controls" class="ride-controls hidden">
+        <div class="quick-poi-strip hidden" id="quick-poi-strip">
+          <button data-quick-cat="hazard"><span>⚠️</span><span>Pericolo</span></button>
+          <button data-quick-cat="shortcut"><span>⚡</span><span>Scorciatoia</span></button>
+          <button data-quick-cat="water"><span>💧</span><span>Acqua</span></button>
+          <button data-quick-cat="other"><span>📍</span><span>Nota</span></button>
+        </div>
+        <div class="ride-action-row">
+          <button id="btn-quick-poi" class="handlebar-btn btn-poi">
+            <span class="hb-icon">📍</span>
+            <span class="hb-label">+ POI</span>
+          </button>
+          <button id="btn-radio" class="handlebar-btn btn-radio">
+            <span class="hb-icon">📻</span>
+            <span class="hb-label" id="radio-btn-label">Radio</span>
+          </button>
+          <button id="btn-sos" class="handlebar-btn btn-sos" aria-label="Tieni premuto per SOS">
+            <svg class="sos-ring" viewBox="0 0 64 64" aria-hidden="true">
+              <circle cx="32" cy="32" r="28" />
+            </svg>
+            <span class="hb-icon">🆘</span>
+            <span class="hb-label">Tieni SOS</span>
+          </button>
+        </div>
+        <div class="telemetry-bar">
+          <div><strong id="tel-speed">0</strong><small>km/h</small></div>
+          <div><strong id="tel-dist">—</strong><small>restanti</small></div>
+          <div><strong id="tel-eta">—</strong><small>tempo</small></div>
+          <div><strong id="tel-mode">GPS</strong><small>modalità</small></div>
+        </div>
+      </div>
+
+      <!-- Drawer Radio compatto -->
+      <div id="radio-drawer" class="mini-drawer hidden" role="dialog" aria-label="Radio web">
+        <div class="drawer-head">
+          <strong>Radio libera (Radio Browser)</strong>
+          <button id="btn-close-radio" class="icon-btn" aria-label="Chiudi radio">✕</button>
+        </div>
+        <div class="radio-now">
+          <div id="radio-station-name" class="radio-station-name">Radio Popolare</div>
+          <div id="radio-status" class="radio-status">Pronta</div>
+        </div>
+        <div class="radio-controls-row">
+          <button id="btn-radio-prev" class="btn-secondary">⏮</button>
+          <button id="btn-radio-toggle" class="btn-primary">▶ Ascolta</button>
+          <button id="btn-radio-next" class="btn-secondary">⏭</button>
+        </div>
+        <label class="field-inline">
+          <span>Volume</span>
+          <input id="radio-volume" type="range" min="0" max="1" step="0.05" value="0.85" />
+        </label>
+        <div class="search-row">
+          <input id="radio-search-input" type="search" placeholder="Cerca radio (es. jazz, rai, rock)..." />
+          <button id="btn-radio-search" class="btn-secondary">Cerca</button>
+        </div>
+        <div id="radio-results" class="radio-results"></div>
+        <p class="hint">Usa altoparlante o conduzione ossea/un solo auricolare (CdS art. 173). Il volume scende automaticamente durante gli avvisi di svolta.</p>
+      </div>
+
+      <!-- Overlay SOS alto contrasto -->
+      <div id="sos-modal" class="sos-modal hidden" role="alertdialog" aria-modal="true" aria-label="Emergenza SOS">
+        <div class="sos-card">
+          <div class="sos-header">
+            <h2>🆘 EMERGENZA</h2>
+            <button id="btn-close-sos" class="icon-btn" aria-label="Chiudi SOS">✕</button>
+          </div>
+          <div class="sos-coords">
+            <div class="sos-label">Plus Code offline (per il 112)</div>
+            <div id="sos-pluscode" class="sos-pluscode">—</div>
+            <div id="sos-latlng" class="sos-latlng">Posizione non ancora acquisita</div>
+          </div>
+          <a id="sos-call-112" href="tel:112" class="sos-action sos-call">📞 Chiama 112</a>
+          <a id="sos-sms-link" href="sms:" class="sos-action sos-sms">💬 Invia posizione via SMS</a>
+          <div class="sos-tools">
+            <button id="btn-sos-siren" class="btn-secondary">🔊 Sirena / Fischietto</button>
+            <button id="btn-sos-flash" class="btn-secondary">💡 Flash schermo</button>
+          </div>
+          <p class="hint">Il contatto di emergenza è salvato solo sul tuo dispositivo (Profilo → SOS).</p>
+        </div>
+      </div>
+
+      <!-- Barra navigazione inferiore -->
+      <nav id="tab-bar" class="tab-bar" aria-label="Navigazione principale">
+        <button class="tab-btn active" data-tab="plan">
+          <span>🗺️</span><small>Pianifica</small>
+        </button>
+        <button class="tab-btn tab-btn-ride" data-tab="ride">
+          <span>🚴</span><small>Pedala</small>
+        </button>
+        <button class="tab-btn" data-tab="drafts">
+          <span>📌</span><small>Bozze <b id="drafts-badge" class="tab-badge hidden">0</b></small>
+        </button>
+        <button class="tab-btn" data-tab="profile">
+          <span>🛡️</span><small>Profilo</small>
+        </button>
+      </nav>
+
+      <!-- Toast notifiche -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
