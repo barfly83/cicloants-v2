@@ -99,7 +99,9 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  apiBaseUrl: (import.meta.env.VITE_API_BASE_URL as string | undefined) || '',
+  apiBaseUrl:
+    (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+    'https://cicloants-api.cicloants.workers.dev',
   alpha: 0.7,
   endpointTrimMeters: 300,
   emergencyPhone: '',
