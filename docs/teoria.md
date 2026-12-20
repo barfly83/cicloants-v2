@@ -128,7 +128,7 @@ Classifica totale e del mese. In classifica compare solo uno **pseudonimo** che 
 
 ## Il tasto SOS: perché c'è
 
-Chi pedala in città lo sa: ciclistə sono spesso oggetto di soprusi in strada. Insulti, sorpassi rasenti fatti apposta per spaventare, portiere aperte senza guardare, inseguimenti, aggressioni vere e proprie. A questo si somma il rischio di violenza a cui le donne che fanno sport all'aperto sono esposte ogni giorno: molestie, pedinamenti, aggressioni durante un allenamento o un rientro serale.
+Chi pedala in città lo sa: lə ciclistə sono spesso oggetto di soprusi in strada. Insulti, sorpassi rasenti fatti apposta per spaventare, portiere aperte senza guardare, inseguimenti, aggressioni vere e proprie. A questo si somma il rischio di violenza a cui le donne che fanno sport all'aperto sono esposte ogni giorno: molestie, pedinamenti, aggressioni durante un allenamento o un rientro serale.
 
 Per questo in modalità Pedala il tasto **SOS** è sempre a portata di pollice. Non è un accessorio: in certi momenti è un salvavita.
 

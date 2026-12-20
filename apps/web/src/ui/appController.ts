@@ -1598,7 +1598,7 @@ export class AppController {
 
       <div class="card">
         <strong>Contatto SOS (salvato solo in locale)</strong>
-        <p class="hint">Ciclistə subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
+        <p class="hint">Lə ciclistə subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
         <label class="field">
           <span>Nome</span>
           <input id="inp-sos-name" type="text" value="${escapeAttr(this.settings.emergencyLabel)}" />
