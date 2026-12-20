@@ -1236,3 +1236,22 @@ details.more > * + * { margin-top: 8px; }
 /* Pedala sempre in primo piano: la barra sta sopra il pannello, che lascia spazio al cerchio */
 .tab-bar { z-index: 17; }
 .sheet-body { padding-bottom: 30px; }
+
+/* Titolo uscita con matita per rinominare */
+.ride-title-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ride-title-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-edit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.title-edit:hover { background: var(--soft); color: var(--primary-ink); }
+.title-edit .ico { width: 17px; height: 17px; }

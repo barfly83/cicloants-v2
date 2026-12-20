@@ -907,7 +907,7 @@ export class AppController {
     card.className = 'card ride-review';
     const avg = r.movingTimeSec > 0 ? (r.distanceM / r.movingTimeSec) * 3.6 : 0;
     card.innerHTML = `
-      <strong>${escapeHtml(rideTitle(r))}</strong>
+      <div class="ride-title-row"><strong>${escapeHtml(rideTitle(r))}</strong><button class="title-edit" data-act="rename" title="Rinomina" aria-label="Rinomina l'uscita"><svg class="ico"><use href="#i-edit"/></svg></button></div>
       <div class="route-meta">
         <span>📏 ${formatDistance(r.distanceM)}</span>
         <span>⏱️ ${formatDuration(r.movingTimeSec)}</span>
@@ -956,7 +956,7 @@ export class AppController {
         : '';
     row.innerHTML = `
       <div class="ride-row-head">
-        <strong>${escapeHtml(rideTitle(r))}</strong>
+        <div class="ride-title-row"><strong>${escapeHtml(rideTitle(r))}</strong><button class="title-edit" data-act="rename" title="Rinomina" aria-label="Rinomina l'uscita"><svg class="ico"><use href="#i-edit"/></svg></button></div>
         <span class="status status-${r.status}">${STATUS_LABELS[r.status]}</span>
       </div>
       <div class="hint">${formatDistance(r.distanceM)} · ${formatDuration(r.movingTimeSec)}${extra}</div>
@@ -977,6 +977,15 @@ export class AppController {
   }
 
   private bindRideCommon(el: HTMLElement, r: RideRecord): void {
+    el.querySelector('[data-act="rename"]')!.addEventListener('click', async () => {
+      const name = prompt('Nome dell’uscita (vuoto = data e ora):', rideTitle(r));
+      if (name === null) return;
+      const clean = name.trim().slice(0, 60);
+      if (clean) r.label = clean;
+      else delete r.label;
+      await localStore.saveRide(r);
+      this.renderSheetContent();
+    });
     el.querySelector('[data-act="show"]')!.addEventListener('click', () => {
       this.mapView.setRecordedTrack(r.points);
       this.mapView.fitPoints(r.points);
@@ -2204,7 +2213,16 @@ function renderAchievements(rides: RideRecord[], srv: ServerStats | null = null)
 }
 
 function rideTitle(r: RideRecord): string {
-  if (r.label) return r.label;
+  if (r.label) {
+    // Nomi dei file esportati da alcune app (es. Mi Fitness): "20261217Ciclismo all'aperto"
+    const m = /^(\d{4})(\d{2})(\d{2})\s*(.*)$/.exec(r.label);
+    if (m) {
+      const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      const day = d.toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      return m[4] ? `${day} · ${m[4]}` : day;
+    }
+    return r.label;
+  }
   const d = new Date(r.startedAt);
   return d.toLocaleString('it-IT', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
