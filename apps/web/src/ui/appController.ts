@@ -104,6 +104,8 @@ export class AppController {
   // Registrazione in corso
   private rideStartedAt = 0;
   private recordedM = 0;
+  private movingSec = 0;
+  private lastTelemetryMs = 0;
   private recordedCount = 0;
   private lastActiveSaveMs = 0;
   private lastPausedState = false;
@@ -281,6 +283,14 @@ export class AppController {
 
       document.getElementById('tel-speed')!.textContent = String(Math.round(t.speedKmh));
       document.getElementById('tel-done')!.textContent = formatKm(this.recordedM);
+      // Media in movimento: conta solo il tempo in cui si pedala (> 3 km/h, non in pausa)
+      const nowMs = Date.now();
+      if (this.lastTelemetryMs && t.recording === 'on' && t.speedKmh > 3) {
+        this.movingSec += Math.min(10, (nowMs - this.lastTelemetryMs) / 1000);
+      }
+      this.lastTelemetryMs = nowMs;
+      document.getElementById('tel-avg')!.textContent =
+        this.movingSec > 20 ? String(Math.round((this.recordedM / this.movingSec) * 3.6)) : '—';
       if (this.selectedRoute) {
         document.getElementById('tel-dist')!.textContent = t.distRemainingM ? formatDistance(t.distRemainingM) : '—';
         document.getElementById('tel-dist-label')!.textContent = 'restanti';
@@ -288,9 +298,11 @@ export class AppController {
         document.getElementById('tel-dist')!.textContent = formatDuration((Date.now() - this.rideStartedAt) / 1000);
         document.getElementById('tel-dist-label')!.textContent = 'tempo';
       }
-      const mode = document.getElementById('tel-mode')!;
-      mode.textContent = t.recording === 'paused' ? 'PAUSA' : t.gpsGood ? '● REC' : 'GPS…';
-      mode.className = `rec-state ${t.recording === 'paused' ? 'is-paused' : t.gpsGood ? 'is-rec' : 'is-weak'}`;
+      const state = t.recording === 'paused' ? 'paused' : t.gpsGood ? 'rec' : 'weak';
+      document.getElementById('ride-status')!.textContent =
+        state === 'paused' ? 'PAUSA' : state === 'rec' ? 'REC' : 'GPS debole';
+      document.getElementById('rec-dot')!.className = `rec-dot is-${state}`;
+      document.getElementById('nav-banner')!.dataset.state = state;
 
       document.getElementById('offroute-pill')!.classList.toggle('hidden', !t.offRoute);
 
@@ -1678,11 +1690,13 @@ export class AppController {
     document.getElementById('ride-controls')!.classList.remove('hidden');
 
     document.getElementById('nav-banner')!.classList.toggle('free-ride', !this.selectedRoute);
-    if (!this.selectedRoute) {
-      document.getElementById('nav-arrow')!.textContent = '🐜';
-      document.getElementById('nav-turn-dist')!.textContent = 'Uscita libera';
-      document.getElementById('nav-instruction')!.textContent = 'Registro la traccia: pedala dove ti trovi meglio';
-    }
+    document.getElementById('turn-row')!.classList.toggle('hidden', !this.selectedRoute);
+    document.getElementById('ride-title')!.textContent = this.selectedRoute ? ` · ${this.selectedRoute.label}` : ' · Uscita libera';
+    document.getElementById('ride-status')!.textContent = 'GPS…';
+    document.getElementById('rec-dot')!.className = 'rec-dot is-weak';
+    this.movingSec = 0;
+    this.lastTelemetryMs = 0;
+    document.getElementById('tel-avg')!.textContent = '—';
 
     this.rideStartedAt = resume?.startedAt ?? Date.now();
     this.recordedCount = 0;

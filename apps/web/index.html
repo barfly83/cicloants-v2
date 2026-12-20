@@ -30,14 +30,22 @@
 
       <!-- Banner svolta ad alto contrasto (visibile in modalità Pedala) -->
       <header id="nav-banner" class="nav-banner hidden" role="status" aria-live="polite">
-        <div id="nav-arrow" class="nav-arrow">↑</div>
-        <div class="nav-banner-text">
-          <div id="nav-turn-dist" class="nav-turn-dist">—</div>
-          <div id="nav-instruction" class="nav-instruction">Pronto a partire</div>
+        <!-- Riga di stato: sempre, compatta -->
+        <div class="ride-status-row">
+          <span id="rec-dot" class="rec-dot" aria-hidden="true"></span>
+          <span class="ride-status-text"><b id="ride-status">GPS…</b><span id="ride-title"> · Uscita libera</span></span>
+          <div class="nav-banner-actions">
+            <button id="btn-pause-ride" class="btn-pause-ride" title="Pausa registrazione" aria-label="Pausa registrazione"></button>
+            <button id="btn-stop-ride" class="btn-stop-ride" title="Termina uscita (tocca due volte)" aria-label="Termina uscita">Stop</button>
+          </div>
         </div>
-        <div class="nav-banner-actions">
-          <button id="btn-pause-ride" class="btn-pause-ride" title="Pausa registrazione" aria-label="Pausa registrazione">⏸</button>
-          <button id="btn-stop-ride" class="btn-stop-ride" title="Termina uscita (tocca due volte)" aria-label="Termina uscita">Stop</button>
+        <!-- Svolta successiva: solo quando segui un percorso -->
+        <div id="turn-row" class="turn-row hidden">
+          <div id="nav-arrow" class="nav-arrow">↑</div>
+          <div class="nav-banner-text">
+            <div id="nav-turn-dist" class="nav-turn-dist">—</div>
+            <div id="nav-instruction" class="nav-instruction">Pronto a partire</div>
+          </div>
         </div>
       </header>
 
@@ -82,6 +90,13 @@
           <button data-quick-cat="water"><span>💧</span><span>Acqua</span></button>
           <button data-quick-cat="other"><span>📍</span><span>Nota</span></button>
         </div>
+        <div class="ride-panel">
+        <div class="ride-stats">
+          <div class="ride-speed"><strong id="tel-speed">0</strong><small>km/h</small></div>
+          <div class="ride-minor"><strong id="tel-done">0.00</strong><small>km</small></div>
+          <div class="ride-minor"><strong id="tel-dist">—</strong><small id="tel-dist-label">tempo</small></div>
+          <div class="ride-minor"><strong id="tel-avg">—</strong><small>media</small></div>
+        </div>
         <div class="ride-action-row">
           <button id="btn-quick-poi" class="handlebar-btn btn-poi">
             <svg class="ico hb-ico"><use href="#i-pin"/></svg>
@@ -98,11 +113,6 @@
             <span class="hb-icon sos-text">SOS</span>
           </button>
         </div>
-        <div class="telemetry-bar">
-          <div><strong id="tel-speed">0</strong><small>km/h</small></div>
-          <div><strong id="tel-done">0.00</strong><small>km fatti</small></div>
-          <div><strong id="tel-dist">—</strong><small id="tel-dist-label">tempo</small></div>
-          <div><strong id="tel-mode" class="rec-state">GPS…</strong><small>traccia</small></div>
         </div>
       </div>
 

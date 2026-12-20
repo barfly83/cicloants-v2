@@ -1,5 +1,5 @@
 /* CicloAnts v2 Service Worker — App shell offline-first */
-const CACHE_NAME = 'cicloants-v2-shell-12';
+const CACHE_NAME = 'cicloants-v2-shell-13';
 const APP_SHELL = [
   './',
   './index.html',

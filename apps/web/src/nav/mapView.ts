@@ -16,6 +16,15 @@ import { POI_META } from '../core/types';
 
 export type MapMode = 'planning' | 'ride';
 
+/**
+ * In sella la bici sta poco sopra il pannello dei comandi (~55% dell'altezza):
+ * con la mappa inclinata si vede più strada davanti che dietro.
+ */
+function rideCameraPadding(): { top: number; bottom: number; left: number; right: number } {
+  const h = window.innerHeight;
+  return { top: Math.round(h * 0.36), bottom: Math.round(h * 0.26), left: 0, right: 0 };
+}
+
 export type MapTheme = 'day' | 'night';
 const STYLE_URLS: Record<MapTheme, string> = {
   // Positron: base grigio-pastello senza edifici 3D, così gli unici colori forti sono i feromoni
@@ -100,7 +109,8 @@ export class BikeMapView {
     this.bikeMarker = new maplibregl.Marker({
       element: puck,
       rotationAlignment: 'map',
-      pitchAlignment: 'map',
+      // Sempre tondo anche con la mappa inclinata (prima appariva schiacciato in un ovale)
+      pitchAlignment: 'viewport',
     }).setLngLat(DEFAULT_CENTER);
 
     // 'style.load' scatta al primo caricamento E a ogni cambio di stile (giorno/notte):
@@ -277,13 +287,12 @@ export class BikeMapView {
     if (mode === 'ride') {
       const targetBearing = headingDeg ?? this.currentBearing;
       this.currentBearing = targetBearing;
-      // Padding inferiore ampio: posiziona la bicicletta nel terzo inferiore dello schermo
       this.map.easeTo({
         center: pos ? [pos.lng, pos.lat] : this.map.getCenter(),
         pitch: 56,
         zoom: 17.3,
         bearing: targetBearing,
-        padding: { top: 80, bottom: Math.round(window.innerHeight * 0.42), left: 0, right: 0 },
+        padding: rideCameraPadding(),
         duration: 650,
       });
     } else {
@@ -314,7 +323,7 @@ export class BikeMapView {
         bearing: this.currentBearing,
         pitch: 56,
         zoom: dynamicZoom,
-        padding: { top: 90, bottom: Math.round(window.innerHeight * 0.42), left: 0, right: 0 },
+        padding: rideCameraPadding(),
         duration: 420,
         easing: (t) => t,
       });
