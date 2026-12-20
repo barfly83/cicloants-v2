@@ -1,4 +1,4 @@
-import { cellToLatLng, getResolution } from 'h3-js';
+import { cellToBoundary, cellToLatLng, getResolution } from 'h3-js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
@@ -189,18 +189,13 @@ export class BikeMapView {
     });
     this.map.addLayer(
       {
-        // Vista da lontano: celle da ~70 m come macchie sfumate che si fondono in una scia
-        // (prima erano esagoni pieni, "a blocchetti").
+        // Vista da lontano: celle da ~70 m come esagoni pieni (scelta di stile: più "dato" che "sentiero")
         id: 'pheromones-coarse-fill',
-        type: 'circle',
+        type: 'fill',
         source: 'pheromones-coarse',
-        layout: { 'circle-sort-key': ['get', 'intensity'] },
         paint: {
-          'circle-color': colorRamp,
-          // Raggio vicino alla distanza tra centri (~115 m): le macchie si fondono in una scia continua
-          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 9, 3, 12, 9, 13, 16, 14.5, 42, 16, 115],
-          'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.35, 1, 0.8],
-          'circle-blur': 0.85,
+          'fill-color': colorRamp,
+          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.25, 1, 0.6],
         },
       },
       beforeId
@@ -370,8 +365,9 @@ export class BikeMapView {
           const [lat, lng] = cellToLatLng(cell.h3);
           fine.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
         } else {
-          const [lat, lng] = cellToLatLng(cell.h3);
-          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
+          const ring = cellToBoundary(cell.h3, true); // [lng, lat][]
+          ring.push(ring[0]);
+          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [ring] } });
         }
       } catch {
         // cella non valida: ignorata
