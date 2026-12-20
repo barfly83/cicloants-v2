@@ -74,7 +74,8 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
 
 - Nessun account: l'identità è una chiave **ECDSA P-256** generata sul telefono; la chiave privata non lascia mai il dispositivo.
 - La traccia completa **resta sul telefono**. Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico), **dopo aver tagliato i primi e gli ultimi 300 m**.
-- Per la classifica il server conserva solo **totali per pseudonimo**, mai quali celle hai depositato.
+- Per la classifica il server conserva solo **totali per pseudonimo**.
+- Per poter annullare i feromoni finti, il server ricorda **per 30 giorni** quali celle sono arrivate da quale profilo anonimo; poi la riga si cancella. Nessun IP viene salvato: i limiti per rete usano un'impronta cifrata che cambia ogni giorno (dettagli in [docs/moderazione.md](docs/moderazione.md)).
 - Contatti SOS, bozze POI e storico delle uscite restano in `IndexedDB` sul dispositivo.
 
 ---

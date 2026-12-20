@@ -16,6 +16,18 @@ export interface BBox {
   east: number;
 }
 
+/** Errore del server con il suo codice anti-abuso (implausible, daily_identity, daily_global, banned). */
+export class ServerRefusal extends Error {
+  constructor(message: string, public status: number, public code?: string) {
+    super(message);
+  }
+}
+
+async function refusal(res: Response, fallback: string): Promise<ServerRefusal> {
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+  return new ServerRefusal(data.error || `${fallback} (${res.status})`, res.status, data.code);
+}
+
 /** Massimo di celle per singolo invio (il server ne accetta fino a 1000). */
 export const PHEROMONE_UPLOAD_CHUNK = 800;
 
@@ -155,7 +167,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
       }),
     });
     if (!chalRes.ok) {
-      throw new Error(`Challenge fallita (${chalRes.status})`);
+      throw await refusal(chalRes, 'Challenge fallita');
     }
     const { nonce } = (await chalRes.json()) as { nonce: string };
 
@@ -170,7 +182,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
       }),
     });
     if (!verRes.ok) {
-      throw new Error(`Verifica identità fallita (${verRes.status})`);
+      throw await refusal(verRes, 'Verifica identità fallita');
     }
     const { token, expiresAt } = (await verRes.json()) as { token: string; expiresAt: number };
     this.token = token;
@@ -213,7 +225,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
       },
       body: JSON.stringify({ cells: h3Cells, quality, chunkIndex }),
     });
-    if (!res.ok) throw new Error(`Invio feromoni fallito (${res.status})`);
+    if (!res.ok) throw await refusal(res, 'Invio feromoni fallito');
     const data = (await res.json()) as DepositResult;
     await localStore.depositLocalCells(h3Cells, quality);
     return { accepted: data.accepted ?? 0, pioneer: data.pioneer ?? 0 };

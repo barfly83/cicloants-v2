@@ -7,6 +7,19 @@ import {
 } from './auth';
 import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
+import {
+  DAILY_CELLS_GLOBAL,
+  DAILY_CELLS_NEW_IDENTITY,
+  DAILY_CELLS_PER_NET,
+  DAILY_NEW_IDENTITIES_PER_NET,
+  DAILY_CELLS_PER_IDENTITY,
+  DEPOSIT_LOG_DAYS,
+  consumeDaily,
+  dailyUsed,
+  isAdmin,
+  isPlausibleTrack,
+  networkTag,
+} from './abuse';
 
 /** Risoluzione H3 delle celle feromone (lato ~11 m) e di quelle aggregate (lato ~76 m). */
 const FINE_RES = 12;
@@ -66,6 +79,20 @@ async function readJson<T>(request: Request): Promise<T | null> {
     return null;
   }
 }
+
+/** Profilo anonimo e suo stato (bloccato? creato da quando?). */
+async function identityStatus(
+  db: D1Database,
+  hash: string
+): Promise<{ banned: boolean; createdAt: number } | null> {
+  const row = await db
+    .prepare('SELECT banned_at, created_at FROM anon_identities WHERE public_key_hash = ?')
+    .bind(hash)
+    .first<{ banned_at: number | null; created_at: number }>();
+  return row ? { banned: row.banned_at != null, createdAt: row.created_at } : null;
+}
+
+const BANNED_MSG = 'Profilo sospeso per uso scorretto. Se pensi sia un errore, scrivi a chi gestisce CicloAnts.';
 
 async function checkRateLimit(
   db: D1Database,
@@ -147,13 +174,29 @@ export default {
           y: body.publicKeyJwk.y,
         });
 
-        await env.DB.prepare(
+        const created = await env.DB.prepare(
           `INSERT INTO anon_identities (public_key_hash, public_key_jwk, alias, created_at)
            VALUES (?, ?, ?, ?)
            ON CONFLICT(public_key_hash) DO NOTHING`
         )
           .bind(pubHash, safeJwk, safeAlias, now)
           .run();
+
+        // Anti-abuso: pochi profili nuovi al giorno dalla stessa rete (contro i profili usa e getta)
+        if ((created.meta?.changes ?? 0) > 0) {
+          const net = await networkTag(request, env.JWT_SECRET, now);
+          if (net) {
+            const quota = await consumeDaily(env.DB, `newid:${net}`, 1, DAILY_NEW_IDENTITIES_PER_NET, now);
+            if (!quota.ok) {
+              await env.DB.prepare('DELETE FROM anon_identities WHERE public_key_hash = ?').bind(pubHash).run();
+              return json(
+                { error: 'Troppi profili nuovi creati oggi da questa rete: riprova domani.', code: 'daily_newid' },
+                env,
+                429
+              );
+            }
+          }
+        }
 
         const nonce = generateNonce();
         await env.DB.prepare(
@@ -190,13 +233,16 @@ export default {
         await env.DB.prepare('DELETE FROM auth_nonces WHERE nonce = ?').bind(body.nonce).run();
 
         const identity = await env.DB.prepare(
-          'SELECT public_key_jwk, alias FROM anon_identities WHERE public_key_hash = ?'
+          'SELECT public_key_jwk, alias, banned_at FROM anon_identities WHERE public_key_hash = ?'
         )
           .bind(body.publicKeyHash)
-          .first<{ public_key_jwk: string; alias: string }>();
+          .first<{ public_key_jwk: string; alias: string; banned_at: number | null }>();
 
         if (!identity) {
           return json({ error: 'Identità sconosciuta' }, env, 401);
+        }
+        if (identity.banned_at != null) {
+          return json({ error: BANNED_MSG, code: 'banned' }, env, 403);
         }
 
         const jwk = JSON.parse(identity.public_key_jwk) as JsonWebKey;
@@ -264,6 +310,10 @@ export default {
         const allowed = await checkRateLimit(env.DB, `phero:${session.sub}`, 60);
         if (!allowed) return json({ error: 'Limite orario raggiunto' }, env, 429);
 
+        // Il token dura 24 ore: il blocco va controllato anche qui
+        const who = await identityStatus(env.DB, session.sub);
+        if (!who || who.banned) return json({ error: BANNED_MSG, code: 'banned' }, env, 403);
+
         const body = await readJson<{ cells?: unknown; quality?: unknown; chunkIndex?: unknown }>(request);
         if (!body || !Array.isArray(body.cells)) {
           return json({ error: 'cells deve essere un array di indici H3' }, env, 400);
@@ -287,12 +337,57 @@ export default {
         }
 
         const now = Date.now();
-        const payload = JSON.stringify(
-          validCells.map((h) => {
-            const [lat, lng] = cellToLatLng(h);
-            return { h, lat, lng, p: cellToParent(h, COARSE_RES) };
-          })
-        );
+        const located = validCells.map((h) => {
+          const [lat, lng] = cellToLatLng(h);
+          return { h, lat, lng, p: cellToParent(h, COARSE_RES) };
+        });
+
+        // Anti-abuso 1: una traccia vera è fatta di celle contigue, non di celle sparse
+        if (!isPlausibleTrack(located)) {
+          return json(
+            { error: 'Traccia non plausibile: le celle non formano un percorso continuo.', code: 'implausible' },
+            env,
+            422
+          );
+        }
+
+        // Anti-abuso 2: tetti giornalieri, prima per profilo (più basso nelle prime 24 ore), poi per la colonia
+        const isNew = now - who.createdAt < 86_400_000;
+        const myLimit = isNew ? DAILY_CELLS_NEW_IDENTITY : DAILY_CELLS_PER_IDENTITY;
+        const mine = await consumeDaily(env.DB, `cells:${session.sub}`, validCells.length, myLimit, now);
+        if (!mine.ok) {
+          return json(
+            {
+              error: isNew
+                ? 'Limite giornaliero per i profili nuovi raggiunto: il resto si deposita domani.'
+                : 'Limite giornaliero di feromoni raggiunto: il resto si deposita domani.',
+              code: 'daily_identity',
+            },
+            env,
+            429
+          );
+        }
+        const net = await networkTag(request, env.JWT_SECRET, now);
+        if (net) {
+          const fromNet = await consumeDaily(env.DB, `cellsnet:${net}`, validCells.length, DAILY_CELLS_PER_NET, now);
+          if (!fromNet.ok) {
+            return json(
+              { error: 'Limite giornaliero di feromoni raggiunto: il resto si deposita domani.', code: 'daily_identity' },
+              env,
+              429
+            );
+          }
+        }
+        const colony = await consumeDaily(env.DB, 'cells:all', validCells.length, DAILY_CELLS_GLOBAL, now);
+        if (!colony.ok) {
+          return json(
+            { error: 'La colonia ha raggiunto il limite di oggi: il deposito riparte domani.', code: 'daily_global' },
+            env,
+            503
+          );
+        }
+
+        const payload = JSON.stringify(located);
 
         // Celle mai visitate prima: "pioniere" (la formica esploratrice dell'ACO)
         const existing = await env.DB.prepare(
@@ -334,6 +429,18 @@ export default {
           .bind(session.sub, km, rides, validCells.length, pioneer, now, monthKey(now))
           .run();
 
+        // Anti-abuso 3: registro dei depositi per 30 giorni (solo per poter annullare i feromoni
+        // di un profilo bloccato); le righe più vecchie si cancellano qui.
+        await env.DB.prepare(
+          'INSERT INTO deposit_log (public_key_hash, created_at, quality, cells, pioneer) VALUES (?, ?, ?, ?, ?)'
+        )
+          .bind(session.sub, now, quality, JSON.stringify(validCells), pioneer)
+          .run();
+        await env.DB.prepare('DELETE FROM deposit_log WHERE created_at < ?')
+          .bind(now - DEPOSIT_LOG_DAYS * 86_400_000)
+          .run()
+          .catch(() => {});
+
         return json({ accepted: validCells.length, pioneer }, env, 201);
       }
 
@@ -345,7 +452,7 @@ export default {
                   round(s.km, 1) AS km, s.rides, s.cells, s.pioneer_cells AS pioneerCells
            FROM rider_stats s
            LEFT JOIN anon_identities i ON i.public_key_hash = s.public_key_hash
-           WHERE s.period = ?
+           WHERE s.period = ? AND i.banned_at IS NULL
            ORDER BY s.km DESC LIMIT 50`
         )
           .bind(period)
@@ -434,6 +541,8 @@ export default {
 
         const allowed = await checkRateLimit(env.DB, `poi:${session.sub}`, 30);
         if (!allowed) return json({ error: 'Limite orario raggiunto' }, env, 429);
+        const poiAuthor = await identityStatus(env.DB, session.sub);
+        if (!poiAuthor || poiAuthor.banned) return json({ error: BANNED_MSG, code: 'banned' }, env, 403);
 
         const body = await readJson<{
           lat?: unknown;
@@ -518,6 +627,105 @@ export default {
         }
 
         return json({ id: poiId, upvotes: exists.upvotes, voted: false }, env);
+      }
+
+      // 8) Moderazione (solo con ADMIN_TOKEN, vedi docs/moderazione.md)
+      if (path.startsWith('/api/admin/')) {
+        if (!isAdmin(request, env.ADMIN_TOKEN)) return json({ error: 'Endpoint non trovato' }, env, 404);
+        const now = Date.now();
+
+        // Chi ha depositato di più nelle ultime ore (per individuare abusi)
+        if (path === '/api/admin/recent' && request.method === 'GET') {
+          const hours = Math.min(24 * DEPOSIT_LOG_DAYS, Math.max(1, Number(url.searchParams.get('hours')) || 48));
+          const rows = await env.DB.prepare(
+            `SELECT l.public_key_hash AS hash, i.alias, i.created_at AS identityCreatedAt, i.banned_at AS bannedAt,
+                    count(*) AS uploads, sum(json_array_length(l.cells)) AS cells, sum(l.pioneer) AS pioneer,
+                    min(l.created_at) AS firstAt, max(l.created_at) AS lastAt
+             FROM deposit_log l LEFT JOIN anon_identities i ON i.public_key_hash = l.public_key_hash
+             WHERE l.created_at > ?
+             GROUP BY l.public_key_hash ORDER BY cells DESC LIMIT 100`
+          )
+            .bind(now - hours * 3_600_000)
+            .all();
+          return json(
+            {
+              hours,
+              colonyCellsToday: await dailyUsed(env.DB, 'cells:all', now),
+              colonyDailyLimit: DAILY_CELLS_GLOBAL,
+              identities: rows.results ?? [],
+            },
+            env
+          );
+        }
+
+        const body = (await readJson<{ hash?: unknown; alias?: unknown; revert?: unknown }>(request)) ?? {};
+        const hash = String(body.hash ?? '');
+        if (path !== '/api/admin/poi' && !/^[0-9a-f]{64}$/.test(hash)) {
+          return json({ error: 'hash del profilo mancante o non valido' }, env, 400);
+        }
+
+        // Blocca un profilo; con revert: true annulla anche i suoi feromoni (a blocchi di 12 invii: D1 gratuito consente 50 query per richiesta)
+        if (path === '/api/admin/ban' && request.method === 'POST') {
+          await env.DB.prepare('UPDATE anon_identities SET banned_at = coalesce(banned_at, ?) WHERE public_key_hash = ?')
+            .bind(now, hash)
+            .run();
+          await env.DB.prepare('DELETE FROM rider_stats WHERE public_key_hash = ?').bind(hash).run();
+          await env.DB.prepare('DELETE FROM pois WHERE author_hash = ?').bind(hash).run();
+          let reverted = 0;
+          if (body.revert === true) {
+            const logs = await env.DB.prepare(
+              'SELECT id, created_at, quality, cells FROM deposit_log WHERE public_key_hash = ? ORDER BY id LIMIT 12'
+            )
+              .bind(hash)
+              .all<{ id: number; created_at: number; quality: number; cells: string }>();
+            for (const log of logs.results ?? []) {
+              // Celle passate solo da questo profilo: si tolgono; le altre perdono il suo contributo
+              await env.DB.prepare(
+                'DELETE FROM pheromone_cells WHERE reports_count <= 1 AND h3 IN (SELECT value FROM json_each(?))'
+              )
+                .bind(log.cells)
+                .run();
+              await env.DB.prepare(
+                `UPDATE pheromone_cells
+                 SET weight = max(0, weight - ? * pow(1 - ?, max(0, ? - ?) / 3600000.0)),
+                     reports_count = reports_count - 1
+                 WHERE h3 IN (SELECT value FROM json_each(?))`
+              )
+                .bind(log.quality, evaporationRate(env), now, log.created_at, log.cells)
+                .run();
+              await env.DB.prepare('DELETE FROM deposit_log WHERE id = ?').bind(log.id).run();
+              reverted++;
+            }
+          }
+          const left = await env.DB.prepare('SELECT count(*) AS n FROM deposit_log WHERE public_key_hash = ?')
+            .bind(hash)
+            .first<{ n: number }>();
+          return json({ banned: true, revertedUploads: reverted, uploadsLeft: left?.n ?? 0 }, env);
+        }
+
+        if (path === '/api/admin/unban' && request.method === 'POST') {
+          await env.DB.prepare('UPDATE anon_identities SET banned_at = NULL WHERE public_key_hash = ?').bind(hash).run();
+          return json({ banned: false }, env);
+        }
+
+        // Cambia uno pseudonimo offensivo
+        if (path === '/api/admin/alias' && request.method === 'POST') {
+          const alias = String(body.alias ?? '').trim();
+          if (!ALIAS_RE.test(alias)) return json({ error: 'Pseudonimo non valido' }, env, 400);
+          await env.DB.prepare('UPDATE anon_identities SET alias = ? WHERE public_key_hash = ?').bind(alias, hash).run();
+          return json({ alias }, env);
+        }
+
+        // Elimina una segnalazione (POI)
+        if (path === '/api/admin/poi' && request.method === 'DELETE') {
+          const id = url.searchParams.get('id') || '';
+          if (!UUID_RE.test(id)) return json({ error: 'id non valido' }, env, 400);
+          await env.DB.prepare('DELETE FROM poi_votes WHERE poi_id = ?').bind(id).run();
+          await env.DB.prepare('DELETE FROM pois WHERE id = ?').bind(id).run();
+          return json({ deleted: id }, env);
+        }
+
+        return json({ error: 'Endpoint non trovato' }, env, 404);
       }
 
       return json({ error: 'Endpoint non trovato' }, env, 404);

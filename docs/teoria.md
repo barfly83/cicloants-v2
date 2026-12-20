@@ -145,8 +145,20 @@ Il contatto di emergenza è salvato **solo sul telefono**: il server non sa null
 - **Nessun account**: niente email, password o numero di telefono. La tua identità è una coppia di chiavi crittografiche (ECDSA P-256) generata sul telefono; la chiave privata non lascia mai il dispositivo. Puoi esportare un codice di recupero per cambiare telefono.
 - **La traccia completa resta sul telefono.** Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico): niente orari, niente velocità, niente sequenza del viaggio.
 - **I primi e gli ultimi 300 m vengono tagliati** prima del deposito (regolabile da 100 a 800 m nel Profilo), così casa e ufficio non compaiono.
-- Il server conserva per ogni pseudonimo **solo dei totali** (km, uscite, celle, celle pioniere), mai quali celle hai depositato.
+- Per la classifica il server conserva per ogni pseudonimo **solo dei totali** (km, uscite, celle, celle pioniere).
+- **Registro dei depositi per 30 giorni**: per poter cancellare i feromoni finti di chi fa il furbo, il server ricorda per 30 giorni quali celle sono arrivate da quale profilo anonimo (solo le celle già tagliate, senza orari di passaggio né ordine). Dopo 30 giorni la riga viene cancellata e il deposito non è più collegabile a nessunə.
+- **Nessun indirizzo IP salvato.** Per limitare i profili usa e getta il server conta quanti profili nuovi e quante celle arrivano ogni giorno dalla stessa rete, usando un'impronta cifrata che cambia ogni giorno: non permette di risalire all'IP né di collegare giorni diversi, e si cancella dopo 48 ore.
 - Contatti SOS, bozze dei punti di interesse e storico delle uscite restano solo sul dispositivo.
+
+## Contro gli abusi
+
+La mappa è pubblica e chiunque può depositare feromoni, quindi qualcunə potrebbe provare a "disegnare" strade finte o a scalare la classifica. CicloAnts si difende senza chiedere dati personali:
+
+- **Solo percorsi continui**: il server accetta celle che formano un tragitto, non macchie sparse sulla mappa.
+- **Tetti giornalieri**: circa 100 km al giorno per profilo (32 km nelle prime 24 ore di un profilo nuovo), un tetto per rete e uno per tutta la colonia.
+- **Moderazione**: un profilo che deposita feromoni finti può essere sospeso, e i suoi depositi degli ultimi 30 giorni vengono tolti dalla mappa e dalla classifica.
+
+Se un tuo invio supera il tetto del giorno non va perso: resta in attesa sul telefono e parte il giorno dopo.
 
 ## Riferimenti
 

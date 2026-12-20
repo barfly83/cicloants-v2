@@ -39,6 +39,7 @@ import { planBikeRoutes, planColonyRoute, searchPlace } from '../services/routin
 import { colonyPlan } from '../core/corridor';
 import {
   PHEROMONE_UPLOAD_CHUNK,
+  ServerRefusal,
   createSyncAdapter,
   type BBox,
   type Leaderboard,
@@ -1148,6 +1149,8 @@ export class AppController {
     await this.processPendingUploads(true);
   }
 
+  private lastRefusalCode: string | null = null;
+
   private async processPendingUploads(verbose = false): Promise<void> {
     if (this.uploading) return;
     const queue = this.rides.filter((r) => r.status === 'pending' && r.pendingCells?.length);
@@ -1155,11 +1158,21 @@ export class AppController {
     this.uploading = true;
     let totalCells = 0;
     let totalPioneer = 0;
+    let rejected = 0;
     try {
       for (const r of queue) {
         while (r.pendingCells && r.pendingCells.length > 0) {
           const chunk = r.pendingCells.slice(0, PHEROMONE_UPLOAD_CHUNK);
-          const res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0);
+          let res: { accepted: number; pioneer: number };
+          try {
+            res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0);
+          } catch (err) {
+            // Blocco rifiutato perché non sembra un percorso: non lo si riprova all'infinito
+            if (err instanceof ServerRefusal && err.code === 'implausible') {
+              res = { accepted: 0, pioneer: 0 };
+              rejected += chunk.length;
+            } else throw err;
+          }
           r.pendingCells = r.pendingCells.slice(chunk.length);
           r.depositedCells = (r.depositedCells || 0) + res.accepted;
           r.pioneerCells = (r.pioneerCells || 0) + res.pioneer;
@@ -1178,8 +1191,15 @@ export class AppController {
           5000
         );
       }
+      if (rejected > 0) {
+        this.toast(`${rejected} celle non inviate: non formavano un percorso continuo.`, 5000);
+      }
     } catch (err) {
-      if (verbose) {
+      if (err instanceof ServerRefusal && err.code) {
+        // Limiti giornalieri o profilo sospeso: lo si dice sempre, una volta per sessione
+        if (verbose || this.lastRefusalCode !== err.code) this.toast(err.message, 7000);
+        this.lastRefusalCode = err.code;
+      } else if (verbose) {
         this.toast(`Invio rimandato: riprovo quando torna la rete (${err instanceof Error ? err.message : 'errore'}).`, 5000);
       }
     } finally {
@@ -1505,7 +1525,7 @@ export class AppController {
           <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
           <button id="btn-save-alias" class="btn-secondary">Salva</button>
         </div>
-        <p class="hint">Solo uno pseudonimo, da 3 a 24 caratteri. Nessuna email, nessuna password: il profilo è una chiave anonima che vive su questo dispositivo, e il server conosce di te solo i totali (km, uscite, celle). Impronta: <code>${this.identity.publicKeyHash.slice(0, 12)}…</code></p>
+        <p class="hint">Solo uno pseudonimo, da 3 a 24 caratteri. Nessuna email, nessuna password: il profilo è una chiave anonima che vive su questo dispositivo, e il server conosce di te solo i totali (km, uscite, celle) e, per 30 giorni, quali celle hai depositato, per poter togliere i feromoni finti. Impronta: <code>${this.identity.publicKeyHash.slice(0, 12)}…</code></p>
       </div>
 
       <div class="card">
@@ -1556,6 +1576,7 @@ export class AppController {
           <span>Taglio inizio/fine traccia (metri): <strong id="trim-val">${this.settings.endpointTrimMeters} m</strong></span>
           <input id="inp-trim" type="range" min="100" max="800" step="50" value="${this.settings.endpointTrimMeters}" />
         </label>
+        <p class="hint">Cosa sa il server: le celle già tagliate (senza orari né ordine di passaggio), i tuoi totali per la classifica e, per 30 giorni, quali celle sono arrivate dal tuo profilo anonimo, così i feromoni finti si possono togliere. Nessun indirizzo IP, nessuna email. Tetto: circa 100 km di feromoni al giorno (32 km il primo giorno); il resto parte il giorno dopo.</p>
         <label class="field">
           <span>URL API (vuoto = solo su questo telefono)</span>
           <input id="inp-api" type="url" placeholder="https://cicloants-api.tuodominio.workers.dev" value="${escapeAttr(this.settings.apiBaseUrl)}" />

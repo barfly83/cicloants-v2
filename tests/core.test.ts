@@ -16,7 +16,8 @@ import {
   lerpAngleDeg,
   snapToPolyline,
 } from '../apps/web/src/core/geo';
-import { gridDisk, getResolution } from 'h3-js';
+import { cellToLatLng, gridDisk, getResolution } from 'h3-js';
+import { countComponents, isPlausibleTrack } from '../backend/src/abuse';
 import { parseGpxTrack, parseGpxTrackPoints, routeToGpx, trackToGpx } from '../apps/web/src/core/gpx';
 import {
   EVAPORATION_ENABLED,
@@ -420,4 +421,27 @@ test('velocità: pedalata a ~20 km/h stimata correttamente', () => {
   const ride = Array.from({ length: 6 }, (_, i) => ({ lat: 41.865 + (i * 5.56) / 111_000, lng: 12.489, ts: t0 + i * 1000, accuracyM: 5 }));
   const v = estimateSpeedKmh(ride);
   assert.ok(v > 18 && v < 22, `stima ${v}`);
+});
+
+test('anti-abuso: una traccia vera è plausibile, uno spruzzo di celle no', () => {
+  // Giro di 40 km con curve, spezzato in blocchi come fa l'app
+  let x = 0, y = 0, h = 0, r = 42;
+  const rnd = () => ((r = (r * 16807) % 2147483647), r / 2147483647);
+  const pts: LatLng[] = [];
+  for (let d = 0; d < 40_000; d += 5) {
+    if (rnd() < 0.004) h += ((rnd() < 0.5 ? 1 : -1) * Math.PI) / 2;
+    pts.push({ lat: 41.88 + y / 111320, lng: 12.49 + x / (111320 * 0.745) });
+    x += 5 * Math.cos(h);
+    y += 5 * Math.sin(h);
+  }
+  const cells = trackToAnonymizedCells(pts);
+  for (let i = 0; i < cells.length; i += 800) {
+    const chunk = cells.slice(i, i + 800).map((c) => {
+      const [lat, lng] = cellToLatLng(c);
+      return { lat, lng };
+    });
+    assert.ok(isPlausibleTrack(chunk), `blocco ${i / 800} rifiutato (${countComponents(chunk)} pezzi)`);
+  }
+  const spray = Array.from({ length: 800 }, () => ({ lat: 41.8 + rnd() * 0.15, lng: 12.4 + rnd() * 0.2 }));
+  assert.equal(isPlausibleTrack(spray), false);
 });
