@@ -235,6 +235,29 @@ export class BikeMapView {
       beforeId
     );
 
+    // Edifici in 3D: solo in sella (Pedala), dove la profondità aiuta a orientarsi;
+    // in pianificazione la mappa resta piatta e pulita.
+    if (this.map.getSource('openmaptiles')) {
+      this.map.addLayer(
+        {
+          id: 'buildings-3d',
+          type: 'fill-extrusion',
+          source: 'openmaptiles',
+          'source-layer': 'building',
+          minzoom: 14,
+          filter: ['!', ['has', 'hide_3d']],
+          layout: { visibility: this.mode === 'ride' ? 'visible' : 'none' },
+          paint: {
+            'fill-extrusion-base': ['get', 'render_min_height'],
+            'fill-extrusion-height': ['get', 'render_height'],
+            'fill-extrusion-color': this.theme === 'night' ? '#273142' : '#dedbd6',
+            'fill-extrusion-opacity': this.theme === 'night' ? 0.85 : 0.8,
+          },
+        },
+        beforeId
+      );
+    }
+
     this.map.addSource('route', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
@@ -284,6 +307,9 @@ export class BikeMapView {
 
   setMode(mode: MapMode, pos?: LatLng, headingDeg?: number): void {
     this.mode = mode;
+    if (this.ready && this.map.getLayer('buildings-3d')) {
+      this.map.setLayoutProperty('buildings-3d', 'visibility', mode === 'ride' ? 'visible' : 'none');
+    }
     if (mode === 'ride') {
       const targetBearing = headingDeg ?? this.currentBearing;
       this.currentBearing = targetBearing;
