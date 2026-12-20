@@ -1,5 +1,5 @@
 import { bearingDeg, haversineM, snapToPolyline } from '../core/geo';
-import { MAX_ACCURACY_M } from '../core/track';
+import { estimateSpeedKmh, MAX_ACCURACY_M, MAX_BIKE_SPEED_KMH, type SpeedSample } from '../core/track';
 import { watchPosition, type StopWatching } from '../services/geoSource';
 import type { LatLng, PlannedRoute, RouteStep, TrackPoint } from '../core/types';
 
@@ -39,7 +39,8 @@ export class RideNavigator {
   private nextIsSegmentStart = false;
   private lastHeading = 0;
   private lastPos: LatLng | null = null;
-  private lastFixTs = 0;
+  private speedSamples: SpeedSample[] = [];
+  private smoothKmh = 0;
   private voiceEnabled = true;
   private offRouteSinceMs: number | null = null;
   private lastRerouteMs = 0;
@@ -94,6 +95,8 @@ export class RideNavigator {
     this.announcedStepIdx = -1;
     this.offRouteSinceMs = null;
     this.lastRerouteMs = 0;
+    this.speedSamples = [];
+    this.smoothKmh = 0;
     this.track = resumeTrack.slice();
     this.paused = startPaused;
     this.nextIsSegmentStart = this.track.length > 0;
@@ -108,15 +111,19 @@ export class RideNavigator {
           if (!this.starting && !this.stopWatching) return; // arrivato dopo stop()
           const current: LatLng = { lat: fix.lat, lng: fix.lng };
           const movedM = this.lastPos ? haversineM(this.lastPos, current) : 0;
-          // Alcuni GPS (e alcuni browser) non forniscono la velocità: la si stima dagli ultimi due fix
-          const dtSec = this.lastFixTs ? (fix.ts - this.lastFixTs) / 1000 : 0;
-          const speedMs =
-            fix.speedMs != null && Number.isFinite(fix.speedMs)
-              ? Math.max(0, fix.speedMs)
-              : dtSec > 0.3 && dtSec < 30
-                ? movedM / dtSec
-                : 0;
-          this.lastFixTs = fix.ts;
+          // Velocità: quella del GPS se plausibile, altrimenti stimata su una finestra di qualche
+          // secondo (mai tra due fix vicini: al chiuso darebbe centinaia di km/h da fermi)
+          this.speedSamples.push({ lat: fix.lat, lng: fix.lng, ts: fix.ts, accuracyM: fix.accuracyM ?? undefined });
+          this.speedSamples = this.speedSamples.filter((p) => fix.ts - p.ts <= 12_000);
+          const gpsKmh =
+            fix.speedMs != null && Number.isFinite(fix.speedMs) && (fix.accuracyM ?? 0) <= MAX_ACCURACY_M
+              ? Math.max(0, fix.speedMs) * 3.6
+              : null;
+          const rawKmh = gpsKmh !== null && gpsKmh <= MAX_BIKE_SPEED_KMH ? gpsKmh : estimateSpeedKmh(this.speedSamples);
+          // Leggera media mobile: il numero non "balla" a ogni fix
+          this.smoothKmh = this.smoothKmh * 0.4 + rawKmh * 0.6;
+          if (rawKmh === 0 && this.smoothKmh < 2) this.smoothKmh = 0;
+          const speedMs = this.smoothKmh / 3.6;
 
           let heading = this.lastHeading;
           if (fix.headingDeg != null && Number.isFinite(fix.headingDeg) && speedMs > 1) {

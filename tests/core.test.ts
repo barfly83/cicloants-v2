@@ -401,3 +401,23 @@ test('scia della colonia: segue una scia parallela invece della linea diretta', 
   assert.equal(legs[legs.length - 1].kind, 'road');
   assert.deepEqual(colonyPlan(from, to, []), []);
 });
+
+// ── Velocità senza dato GPS ──
+import { estimateSpeedKmh } from '../apps/web/src/core/track';
+
+test('velocità: fermi al chiuso con il GPS che salta → 0, non 234 km/h', () => {
+  const t0 = 1_800_000_000_000;
+  // salti di 25 m in 0.4 s con precisione 20 m (tipico al chiuso)
+  const jitter = [0, 25, 5, 22, 3].map((dm, i) => ({ lat: 41.8650 + dm / 111_000, lng: 12.4890, ts: t0 + i * 400, accuracyM: 20 }));
+  assert.equal(estimateSpeedKmh(jitter), 0);
+  // fix scadenti (precisione 60 m) ignorati
+  const bad = [0, 200].map((dm, i) => ({ lat: 41.865 + dm / 111_000, lng: 12.489, ts: t0 + i * 5000, accuracyM: 60 }));
+  assert.equal(estimateSpeedKmh(bad), 0);
+});
+
+test('velocità: pedalata a ~20 km/h stimata correttamente', () => {
+  const t0 = 1_800_000_000_000;
+  const ride = Array.from({ length: 6 }, (_, i) => ({ lat: 41.865 + (i * 5.56) / 111_000, lng: 12.489, ts: t0 + i * 1000, accuracyM: 5 }));
+  const v = estimateSpeedKmh(ride);
+  assert.ok(v > 18 && v < 22, `stima ${v}`);
+});

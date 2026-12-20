@@ -120,3 +120,40 @@ export function densify(pts: LatLng[], stepM: number): LatLng[] {
   }
   return out;
 }
+
+export interface SpeedSample {
+  lat: number;
+  lng: number;
+  ts: number;
+  accuracyM?: number;
+}
+
+/**
+ * Velocità (km/h) dalle ultime posizioni, quando il GPS non la fornisce o non è affidabile.
+ * Al chiuso o da fermi la posizione "salta" di decine di metri in un istante: tra due fix
+ * vicini ne verrebbero 200+ km/h. Per questo:
+ * - si usano solo fix con precisione ≤ MAX_ACCURACY_M;
+ * - si misura su una finestra di almeno 3 s (fino a 10 s);
+ * - uno spostamento più piccolo dell'incertezza dei due fix vale "fermo";
+ * - oltre MAX_BIKE_SPEED_KMH è rumore, non velocità.
+ */
+export function estimateSpeedKmh(samples: SpeedSample[]): number {
+  const good = samples.filter((s) => (s.accuracyM ?? 0) <= MAX_ACCURACY_M);
+  if (good.length < 2) return 0;
+  const last = good[good.length - 1];
+  let first: SpeedSample | null = null;
+  for (let i = good.length - 2; i >= 0; i--) {
+    const dt = (last.ts - good[i].ts) / 1000;
+    if (dt > 10) break;
+    first = good[i];
+    if (dt >= 3) break;
+  }
+  if (!first) return 0;
+  const dt = (last.ts - first.ts) / 1000;
+  if (dt < 3) return 0;
+  const d = haversineM(first, last);
+  const noise = Math.max(first.accuracyM ?? 10, last.accuracyM ?? 10);
+  if (d < noise) return 0;
+  const kmh = (d / dt) * 3.6;
+  return kmh > MAX_BIKE_SPEED_KMH ? 0 : kmh;
+}
