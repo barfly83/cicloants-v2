@@ -9,7 +9,7 @@ Piano gratuito Cloudflare D1: **5 milioni di righe lette/giorno**, **100.000 rig
 | Misura | Valore |
 |---|---|
 | Celle nel database | 3.301 |
-| Righe lette nelle 24 ore | 1,38 milioni (1 utente + test) |
+| Righe lette nelle 24 ore | 1,38 milioni (1 persona + test) |
 | Vista "da lontano" di Roma (`GROUP BY parent_h3`) | restituisce 376 righe, ne **legge 5.473** |
 | Vista di dettaglio, riquadro di ~1 km | legge 495 righe per restituirne poche decine |
 

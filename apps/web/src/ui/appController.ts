@@ -1187,7 +1187,7 @@ export class AppController {
       }
       if (totalCells > 0) {
         this.toast(
-          `🐜 Depositate ${totalCells} celle di feromone${totalPioneer ? ` (${totalPioneer} pioniere: nessuno era mai passato di lì!)` : ''}.`,
+          `🐜 Depositate ${totalCells} celle di feromone${totalPioneer ? ` (${totalPioneer} pioniere: nessunə era mai passatə di lì!)` : ''}.`,
           5000
         );
       }
@@ -2029,7 +2029,7 @@ export class AppController {
       .catch((err) => this.toast(err instanceof Error ? err.message : 'Posizione non disponibile'));
   }
 
-  /** All'avvio centra la mappa sull'utente solo se il permesso è già stato dato (nessun popup a sorpresa). */
+  /** All'avvio centra la mappa su di te solo se il permesso è già stato dato (nessun popup a sorpresa). */
   private async centerOnUserIfAllowed(): Promise<void> {
     try {
       const status = await navigator.permissions?.query({ name: 'geolocation' as PermissionName });

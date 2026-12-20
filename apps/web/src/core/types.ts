@@ -12,11 +12,11 @@ export interface TrackPoint extends LatLng {
   segmentStart?: boolean;
 }
 
-/** Valutazione del percorso data dal ciclista a fine uscita (moltiplica il feromone depositato). */
+/** Valutazione del percorso data dallə ciclistə a fine uscita (moltiplica il feromone depositato). */
 export type RideQuality = 0.5 | 1 | 1.5;
 
 export type RideStatus =
-  | 'review'    // appena conclusa: il ciclista deve decidere cosa farne
+  | 'review'    // appena conclusa: lə ciclistə deve decidere cosa farne
   | 'pending'   // da depositare: in coda di invio (rete assente o errore)
   | 'deposited' // feromoni depositati
   | 'private'   // tenuta solo sul telefono, nessun feromone

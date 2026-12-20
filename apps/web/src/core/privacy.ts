@@ -16,7 +16,7 @@ const DENSIFY_STEP_M = 4;
 
 /**
  * Taglia i primi e ultimi `trimMeters` di una traccia GPS (endpoint privacy)
- * per evitare di rivelare casa o luogo di lavoro dell'utente.
+ * per evitare di rivelare casa o luogo di lavoro di chi pedala.
  */
 export function trimTrackEndpoints(points: LatLng[], trimMeters = 300): LatLng[] {
   const out = trimSegmentsEndpoints([points], trimMeters);

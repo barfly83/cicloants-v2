@@ -212,7 +212,7 @@ export class BikeMapView {
     );
 
     // Feromoni di dettaglio: celle res 12 (~11 m) disegnate come dischi sovrapposti, che formano
-    // un "nastro" colorato lungo il passaggio reale dei ciclisti (marciapiedi e scorciatoie compresi).
+    // un "nastro" colorato lungo il passaggio reale dellə ciclistə (marciapiedi e scorciatoie compresi).
     this.map.addSource('pheromones-fine', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },

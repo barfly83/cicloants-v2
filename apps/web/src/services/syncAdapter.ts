@@ -48,7 +48,7 @@ export interface Leaderboard {
 
 export interface DepositResult {
   accepted: number;
-  /** Celle in cui nessuno era mai passato prima (solo con backend condiviso). */
+  /** Celle in cui nessunə era mai passatə prima (solo con backend condiviso). */
   pioneer: number;
 }
 

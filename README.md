@@ -1,6 +1,6 @@
 # 🐜 CicloAnts v2 — Navigazione ciclistica a feromoni
 
-> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove i ciclisti hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
+> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove lə ciclistə hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
 
 CicloAnts è **libera, anonima (zero dati personali), senza abbonamenti** e pensata per uno **smartphone montato sul manubrio**.
 
@@ -23,10 +23,10 @@ Le formiche (Dorigo, 1992) trovano il percorso ottimale senza un coordinatore ce
 
 | Formiche | CicloAnts |
 |---|---|
-| Formica | Ciclista |
+| Formica | Ciclistə |
 | Feromone chimico | Feromone digitale su celle esagonali H3 di ~11 m |
 | Ogni passaggio rinforza la traccia | Ogni uscita depositata: +0.5 / +1 / +1.5 (sconsigliata / normale / ottima) |
-| Formica esploratrice | Cella **pioniera**: la prima volta che qualcuno passa da lì |
+| Formica esploratrice | Cella **pioniera**: la prima volta che qualcunə passa da lì |
 | Evaporazione | `τ(t) = τ₀ · (1 − ρ)^ore`, con ρ = 0.001/h, dimezzamento ~29 giorni (**oggi spenta**, vedi sotto) |
 | Biforcazione | Scelta tra le alternative calcolate da BRouter |
 | Pista d'élite | Tratto rosso sulla mappa |

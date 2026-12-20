@@ -92,7 +92,7 @@ export function filterCellsInBBox(cells: PheromoneCell[], bbox: BBoxLike): Phero
 
 /**
  * Densità media di feromoni lungo un percorso (0..1).
- * Il percorso calcolato corre sulla mezzeria della strada mentre il ciclista può essere passato
+ * Il percorso calcolato corre sulla mezzeria della strada mentre lə ciclistə può essere passatə
  * sul marciapiede o sulla corsia opposta: per ogni punto prendiamo il massimo tra la cella e le
  * 6 vicine (tolleranza ~20 m).
  */

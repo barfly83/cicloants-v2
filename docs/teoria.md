@@ -1,10 +1,10 @@
 # Come funziona CicloAnts
 
-> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove i ciclisti hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
+> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove lə ciclistə hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
 
 ## Le formiche e la stigmergia
 
-Una formica da sola non sa dov'è la strada migliore. Eppure una colonia la trova, senza nessuno che coordini.
+Una formica da sola non sa dov'è la strada migliore. Eppure una colonia la trova, senza nessunə che coordini.
 
 Il trucco si chiama **stigmergia** (Grassé, 1959): gli individui non comunicano direttamente, ma modificano l'ambiente e reagiscono alle modifiche lasciate dagli altri. Le formiche lo fanno con il **feromone**, una traccia chimica:
 
@@ -18,19 +18,19 @@ Il celebre esperimento del **doppio ponte** (Deneubourg et al., 1990; Goss et al
 
 Marco **Dorigo** (1992) trasformò questa idea in un algoritmo di ottimizzazione, l'**Ant System**, capostipite della famiglia *Ant Colony Optimization* (ACO).
 
-## Dalle formiche ai ciclisti
+## Dalle formiche allə ciclistə
 
 | Formiche | CicloAnts |
 |---|---|
-| Formica | Ciclista |
+| Formica | Ciclistə |
 | Feromone chimico sul terreno | Feromone digitale su celle di ~11 m |
 | Ogni passaggio rinforza la traccia | Ogni uscita depositata aggiunge +1 alle celle attraversate |
-| Formica esploratrice | Cella **pioniera**: la prima volta che qualcuno passa da lì |
+| Formica esploratrice | Cella **pioniera**: la prima volta che qualcunə passa da lì |
 | Evaporazione | Decadimento esponenziale nel tempo (oggi **spento**, vedi sotto) |
 | Biforcazione del sentiero | Scelta tra le alternative di percorso |
 | Pista d'élite | Tratto rosso sulla mappa |
 
-C'è una differenza importante: le formiche cercano il percorso più **corto**. CicloAnts no. Un ciclista che allunga di 300 m per evitare un vialone a quattro corsie sta dicendo qualcosa di prezioso, e quel "voto con le ruote" è proprio ciò che vogliamo raccogliere.
+C'è una differenza importante: le formiche cercano il percorso più **corto**. CicloAnts no. Unə ciclistə che allunga di 300 m per evitare un vialone a quattro corsie sta dicendo qualcosa di prezioso, e quel "voto con le ruote" è proprio ciò che vogliamo raccogliere.
 
 ## La registrazione: lo strumento fondamentale
 
@@ -46,7 +46,7 @@ Tutto parte dalle uscite registrate. Quando premi **Pedala**, CicloAnts registra
 A fine uscita decidi tu cosa farne:
 
 - **Deposita feromoni**: la traccia diventa feromone condiviso, valutandola come *sconsigliata* (×0.5), *normale* (×1) o *ottima* (×1.5);
-- **Tieni privata**: resta solo sul telefono, nessuno la vede;
+- **Tieni privata**: resta solo sul telefono, nessunə la vede;
 - **Elimina**.
 
 ## Il deposito
@@ -69,7 +69,7 @@ Nella formula classica il feromone evapora a ogni istante:
 τ(t) = τ(t₀) · (1 − ρ)^(ore trascorse)
 ```
 
-Con `ρ = 0.001` all'ora, un tratto non più percorso si dimezza in circa **29 giorni** (ln 2 / 0.001 ≈ 693 ore). Così la mappa resta viva: un cantiere che chiude una ciclabile o una nuova pista aperta cambiano le tracce senza che nessuno debba intervenire.
+Con `ρ = 0.001` all'ora, un tratto non più percorso si dimezza in circa **29 giorni** (ln 2 / 0.001 ≈ 693 ore). Così la mappa resta viva: un cantiere che chiude una ciclabile o una nuova pista aperta cambiano le tracce senza che nessunə debba intervenire.
 
 Il server applica l'evaporazione nel modo corretto: quando arriva un nuovo passaggio, il peso vecchio viene **prima fatto decadere** fino ad oggi, e solo dopo si somma il nuovo contributo. Un tratto vecchio di un anno non torna "fresco" grazie a un solo passaggio.
 
@@ -95,13 +95,13 @@ punteggio = (1 − α) · punteggio_distanza + α · punteggio_feromoni
 
 - `punteggio_distanza` = distanza del percorso più corto / distanza di questo percorso (1 per il più corto);
 - `punteggio_feromoni` = intensità media dei feromoni lungo il percorso (da 0 a 1);
-- `α` è il cursore **Peso feromoni**: con α = 0 vince il più corto, con α = 1 vince quello più battuto dai ciclisti. Il valore predefinito è 0.7, cioè fidarsi della colonia senza ignorare del tutto la distanza.
+- `α` è il cursore **Peso feromoni**: con α = 0 vince il più corto, con α = 1 vince quello più battuto dallə ciclistə. Il valore predefinito è 0.7, cioè fidarsi della colonia senza ignorare del tutto la distanza.
 
-Il percorso calcolato corre sulla mezzeria della strada, mentre i ciclisti possono essere passati sul marciapiede o sulla corsia opposta. Per questo, per ogni punto del percorso, si guarda la cella e le sei celle vicine (tolleranza di circa 20 m).
+Il percorso calcolato corre sulla mezzeria della strada, mentre lə ciclistə possono essere passatə sul marciapiede o sulla corsia opposta. Per questo, per ogni punto del percorso, si guarda la cella e le sei celle vicine (tolleranza di circa 20 m).
 
 ## La mappa
 
-- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passati i ciclisti, comprese le scorciatoie che non sono sulla mappa.
+- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatə lə ciclistə, comprese le scorciatoie che non sono sulla mappa.
 - **Da lontano** le celle sono sommate in esagoni di circa 76 m, per vedere a colpo d'occhio le zone più battute.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
@@ -138,7 +138,7 @@ Per questo in modalità Pedala il tasto **SOS** è sempre a portata di pollice. 
 - **💬 SMS con la posizione** già scritto, verso la persona di fiducia che hai indicato nel Profilo.
 - **🔊 Sirena / fischietto** e **💡 flash dello schermo**, per attirare l'attenzione e scoraggiare chi ti sta addosso.
 
-Il contatto di emergenza è salvato **solo sul telefono**: il server non sa nulla di chi chiami né di dove sei quando premi SOS. L'app non chiama nessuno da sola, sei sempre tu a decidere. Ricordati di inserire il contatto prima di uscire.
+Il contatto di emergenza è salvato **solo sul telefono**: il server non sa nulla di chi chiami né di dove sei quando premi SOS. L'app non chiama nessunə da sola, sei sempre tu a decidere. Ricordati di inserire il contatto prima di uscire.
 
 ## Privacy: anonimi davvero
 

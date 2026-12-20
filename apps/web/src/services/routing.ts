@@ -65,7 +65,7 @@ async function searchPhoton(q: string, bias?: LatLng): Promise<GeocodeResult[]> 
 async function searchNominatim(q: string, bias?: LatLng): Promise<GeocodeResult[]> {
   const params = new URLSearchParams({ q, format: 'jsonv2', limit: '6', 'accept-language': 'it' });
   if (bias) {
-    // Preferenza (non vincolo) per la zona attorno al ciclista
+    // Preferenza (non vincolo) per la zona attorno allə ciclistə
     const d = 0.3;
     params.set('viewbox', `${bias.lng - d},${bias.lat + d},${bias.lng + d},${bias.lat - d}`);
   }
