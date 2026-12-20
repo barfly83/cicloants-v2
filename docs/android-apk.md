@@ -56,4 +56,4 @@ cd apps/web && npx cap open android
 
 ## Avviso di aggiornamento
 
-All'apertura (e quando torna in primo piano, al massimo ogni 3 ore) l'app legge dalla API di GitHub il titolo della release `dev`, che contiene `(build N)`. Se N è maggiore del `versionCode` installato, propone di scaricare il nuovo APK. Da **Profilo → App** si può controllare a mano. Il formato del titolo è fissato in `.github/workflows/ci-deploy.yml`: se cambia, l'avviso smette di funzionare.
+All'apertura (e quando torna in primo piano, al massimo ogni 10 minuti) l'app legge dalla API di GitHub il titolo della release `dev`, che contiene `(build N)`. Se N è maggiore del `versionCode` installato, propone di scaricare il nuovo APK. Da **Profilo → App** si può controllare a mano. Il formato del titolo è fissato in `.github/workflows/ci-deploy.yml`: se cambia, l'avviso smette di funzionare.

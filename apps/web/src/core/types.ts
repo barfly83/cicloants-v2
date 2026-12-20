@@ -140,6 +140,8 @@ export interface AppSettings {
   mapTheme: 'auto' | 'day' | 'night';
   /** Scelta dal pulsante sulla mappa in modalità automatica: vale fino al prossimo alba/tramonto. */
   themeOverride?: { theme: 'day' | 'night'; until: number };
+  /** Versione delle regole del tema già applicate (migrazioni una tantum). */
+  themeVersion?: number;
   /** Schermate di benvenuto già viste. */
   onboardingDone: boolean;
 }

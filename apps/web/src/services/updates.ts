@@ -8,8 +8,11 @@ import { isNativeApp } from './geoSource';
 const RELEASE_API = 'https://api.github.com/repos/barfly83/cicloants-v2/releases/tags/dev';
 export const RELEASE_PAGE = 'https://github.com/barfly83/cicloants-v2/releases/tag/dev';
 const LAST_CHECK_KEY = 'cicloants.update.lastCheck';
-/** Non più di un controllo ogni 3 ore all'avvio (l'API GitHub senza login concede 60 richieste/ora). */
-const CHECK_EVERY_MS = 3 * 3600_000;
+/**
+ * A ogni apertura o ritorno in primo piano, ma non più di una volta ogni 10 minuti
+ * (l'API GitHub senza login concede 60 richieste/ora per rete).
+ */
+const CHECK_EVERY_MS = 10 * 60_000;
 
 export interface UpdateInfo {
   installedBuild: number;

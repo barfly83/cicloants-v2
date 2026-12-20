@@ -127,6 +127,14 @@ export class AppController {
 
   async init(): Promise<void> {
     this.settings = await localStore.getSettings();
+    // Fino alla build 17 il pulsante giorno/notte fissava la mappa per sempre (e ogni dispositivo
+    // restava bloccato sulla sua scelta): una volta sola si torna all'automatico.
+    if ((this.settings.themeVersion ?? 0) < 2) {
+      this.settings.mapTheme = 'auto';
+      delete this.settings.themeOverride;
+      this.settings.themeVersion = 2;
+      await localStore.saveSettings(this.settings);
+    }
     this.identity = await loadOrCreateIdentity();
     this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
     this.drafts = await localStore.getAllPoiDrafts();
