@@ -74,6 +74,22 @@ html, body, #app {
 .badge-local { background: #fef3c7; color: #92400e; }
 .badge-remote { background: #ccfbf1; color: #115e59; }
 
+/* Pallino di connessione alla colonia (server dei feromoni) */
+.conn-dot {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.15);
+  cursor: pointer;
+  flex: none;
+}
+.conn-ok { background: #16a34a; }
+.conn-down { background: #dc2626; }
+.conn-local { background: #94a3b8; }
+.conn-checking { background: #f59e0b; }
+
 .icon-fab {
   pointer-events: auto;
   width: 44px;
@@ -987,4 +1003,9 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 13px; pa
 details.more > * + * { margin-top: 8px; }
 
 /* SOS: solo icona, più grande (si attiva tenendo premuto) */
-.btn-sos .hb-icon { font-size: 30px; }
+.btn-sos .sos-text {
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  color: #fff;
+}

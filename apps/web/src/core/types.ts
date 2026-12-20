@@ -138,6 +138,8 @@ export interface AppSettings {
   radioVolume: number; // 0..1
   /** Mappa scura: automatica (alba/tramonto del luogo), sempre chiara o sempre scura. */
   mapTheme: 'auto' | 'day' | 'night';
+  /** Scelta dal pulsante sulla mappa in modalità automatica: vale fino al prossimo alba/tramonto. */
+  themeOverride?: { theme: 'day' | 'night'; until: number };
   /** Schermate di benvenuto già viste. */
   onboardingDone: boolean;
 }

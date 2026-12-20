@@ -35,7 +35,7 @@
         <div class="brand">
           <img src="./icons/icon.svg" alt="" width="28" height="28" />
           <span>CicloAnts</span>
-          <span id="sync-badge" class="badge badge-local">Locale</span>
+          <button id="sync-dot" class="conn-dot conn-checking" type="button" title="Connessione alla colonia: verifica in corso" aria-label="Stato della connessione"></button>
         </div>
         <div class="top-actions">
           <button id="btn-theme" class="icon-fab" title="Mappa chiara o scura" aria-label="Passa alla mappa chiara o scura">🌙</button>
@@ -46,8 +46,8 @@
 
       <!-- Legenda mappa (solo fuori dalla modalità Pedala) -->
       <div id="map-legend" class="map-legend" aria-label="Legenda mappa">
-        <div class="legend-row"><span class="legend-ramp"></span><span>Feromoni: pochi → tanti passaggi</span></div>
-        <div class="legend-row"><span class="legend-cycleway"></span><span>Pista ciclabile ufficiale</span></div>
+        <div class="legend-row"><span class="legend-ramp"></span><span>Feromoni</span></div>
+        <div class="legend-row"><span class="legend-cycleway"></span><span>Pista ciclabile</span></div>
       </div>
 
       <!-- Pannello scorrevole / schede (Pianifica, Bozze, Profilo) -->
@@ -81,7 +81,7 @@
             <svg class="sos-ring" viewBox="0 0 64 64" aria-hidden="true">
               <circle cx="32" cy="32" r="28" />
             </svg>
-            <span class="hb-icon">🆘</span>
+            <span class="hb-icon sos-text">SOS</span>
           </button>
         </div>
         <div class="telemetry-bar">

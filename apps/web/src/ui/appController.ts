@@ -3,7 +3,7 @@ import { encodePlusCode, formatDistance, formatDuration, haversineM } from '../c
 import { parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
-import { isDark } from '../core/sun';
+import { isDark, nextLightChange } from '../core/sun';
 import { checkForUpdate, installedBuild, openApkDownload, RELEASE_PAGE, type UpdateInfo } from '../services/updates';
 import { buildBackup, parseBackup, qrSvg, ridesToMerge, saveTextFile, scanQr } from '../services/transfer';
 import { cleanTrack, trackStats } from '../core/track';
@@ -196,6 +196,16 @@ export class AppController {
     document.getElementById('btn-onb-skip')!.addEventListener('click', () => void this.finishOnboarding(false));
     document.getElementById('btn-info')!.addEventListener('click', () => this.openSheet('info'));
     document.getElementById('btn-theme')!.addEventListener('click', () => void this.toggleTheme());
+    document.getElementById('sync-dot')!.addEventListener('click', () => {
+      this.toast(document.getElementById('sync-dot')!.title, 4000);
+      void this.checkConnection();
+    });
+    window.addEventListener('online', () => void this.checkConnection());
+    window.addEventListener('offline', () => this.setConnState('down'));
+    window.setInterval(() => void this.checkConnection(), 2 * 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void this.checkConnection();
+    });
     this.updateThemeButton();
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
     document.getElementById('btn-pause-ride')!.addEventListener('click', () => this.togglePause());
@@ -464,8 +474,14 @@ export class AppController {
 
   private resolveTheme(): MapTheme {
     if (this.settings.mapTheme === 'day' || this.settings.mapTheme === 'night') return this.settings.mapTheme;
-    const where = this.navigator.getLastPosition() ?? (this.mapView ? this.mapView.getCenter() : { lat: 41.894, lng: 12.482 });
+    const o = this.settings.themeOverride;
+    if (o && Date.now() < o.until) return o.theme;
+    const where = this.themePlace();
     return isDark(new Date(), where.lat, where.lng) ? 'night' : 'day';
+  }
+
+  private themePlace(): LatLng {
+    return this.navigator.getLastPosition() ?? (this.mapView ? this.mapView.getCenter() : { lat: 41.894, lng: 12.482 });
   }
 
   private applyTheme(): void {
@@ -483,17 +499,30 @@ export class AppController {
     btn.setAttribute('aria-label', btn.title);
   }
 
-  /** Scelta a mano dal pulsante sulla mappa: resta finché non si torna su "Automatica" (Profilo). */
+  /**
+   * Pulsante sulla mappa. In automatico la scelta vale fino al prossimo alba/tramonto, poi si
+   * torna all'automatico: così telefono e PC mostrano di nuovo la stessa mappa.
+   * Se nel Profilo la mappa è fissa (sempre chiara/scura), il pulsante cambia quella scelta.
+   */
   private async toggleTheme(): Promise<void> {
     const next: MapTheme = this.mapView.getTheme() === 'night' ? 'day' : 'night';
-    const wasAuto = this.settings.mapTheme === 'auto';
-    this.settings.mapTheme = next;
+    if (this.settings.mapTheme === 'auto') {
+      const where = this.themePlace();
+      const autoTheme: MapTheme = isDark(new Date(), where.lat, where.lng) ? 'night' : 'day';
+      if (next === autoTheme) {
+        delete this.settings.themeOverride; // si torna semplicemente all'automatico
+      } else {
+        const until = nextLightChange(new Date(), where.lat, where.lng);
+        this.settings.themeOverride = { theme: next, until: until.getTime() };
+        const hhmm = until.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+        this.toast(`Mappa ${next === 'night' ? 'scura' : 'chiara'} fino alle ${hhmm} (${autoTheme === 'night' ? 'alba' : 'tramonto'}), poi torna automatica.`, 4500);
+      }
+    } else {
+      this.settings.mapTheme = next;
+    }
     await localStore.saveSettings(this.settings);
     this.applyTheme();
     if (this.activeTab === 'profile') this.renderSheetContent();
-    if (wasAuto) {
-      this.toast(`Mappa ${next === 'night' ? 'scura' : 'chiara'} fissa. Per tornare all'automatica: Profilo → Mappa.`, 4500);
-    }
   }
 
   // ── Benvenuto (primo avvio) ──
@@ -1141,20 +1170,16 @@ export class AppController {
     const totSec = mine.reduce((n, r) => n + r.movingTimeSec, 0);
     const pioneer = deposited.reduce((n, r) => n + (r.pioneerCells || 0), 0);
 
+    const srv = this.myServerStats;
     body.innerHTML = `
       <div class="card">
         <strong>Le tue statistiche</strong>
-        <div class="stat-grid">
-          <div><b>${totKm.toFixed(1)}</b><small>km registrati</small></div>
-          <div><b>${mine.length}</b><small>uscite</small></div>
-          <div><b>${formatDuration(totSec)}</b><small>in sella</small></div>
-          <div><b>${pioneer}</b><small>celle pioniere</small></div>
-        </div>
-        <div class="hint">Calcolate sul telefono dalle tue uscite. In classifica contano solo quelle depositate.</div>
+        <div id="my-stats">${this.renderMyStats(srv)}</div>
+        <div class="hint">Su questo dispositivo: ${mine.length} uscite, ${totKm.toFixed(1)} km, ${formatDuration(totSec)} in sella, ${pioneer} celle pioniere.</div>
       </div>
       <div class="card">
         <strong>Traguardi</strong>
-        <div class="badge-grid">${renderAchievements(this.rides)}</div>
+        <div class="badge-grid" id="achv-grid">${renderAchievements(this.rides, srv)}</div>
       </div>
       <div class="card">
         <div class="ride-row-head">
@@ -1186,13 +1211,42 @@ export class AppController {
       return;
     }
     try {
-      const lb = await this.sync.fetchLeaderboard(this.leaderboardPeriod);
+      const [lb, all] = await Promise.all([
+        this.sync.fetchLeaderboard(this.leaderboardPeriod),
+        this.leaderboardPeriod === 'all' ? Promise.resolve(null) : this.sync.fetchLeaderboard('all'),
+      ]);
       if (this.activeTab !== 'colony') return;
       box.classList.remove('hint');
       box.innerHTML = renderLeaderboard(lb);
+      const me = (all ?? lb).me;
+      if (me) {
+        this.myServerStats = me;
+        body.querySelector('#my-stats')!.innerHTML = this.renderMyStats(me);
+        body.querySelector('#achv-grid')!.innerHTML = renderAchievements(this.rides, me);
+      } else {
+        body.querySelector('#my-stats')!.innerHTML =
+          '<div class="hint">Nessuna uscita depositata ancora: i totali compaiono qui, uguali su tutti i tuoi dispositivi.</div>';
+      }
     } catch (err) {
       box.textContent = err instanceof Error ? err.message : 'Classifica non disponibile';
     }
+  }
+
+  /** Totali del profilo sul server: valgono su tutti i dispositivi collegati (QR). */
+  private myServerStats: ServerStats | null = null;
+
+  private renderMyStats(s: ServerStats | null): string {
+    if (!s) {
+      return `<div class="hint">${this.sync.mode === 'remote' ? 'Caricamento dei totali dalla colonia…' : 'Totali disponibili quando il server è collegato.'}</div>`;
+    }
+    return `
+      <div class="stat-grid">
+        <div><b>${s.km.toFixed(1)}</b><small>km depositati</small></div>
+        <div><b>${s.rides}</b><small>uscite depositate</small></div>
+        <div><b>${s.cells}</b><small>celle segnate</small></div>
+        <div><b>${s.pioneerCells}</b><small>celle pioniere</small></div>
+      </div>
+      <div class="hint">Da tutti i tuoi dispositivi${s.rank ? ` · ${s.rank}° in classifica` : ''}.</div>`;
   }
 
   // ── Aggiornamenti dell'app Android ──
@@ -1568,6 +1622,7 @@ export class AppController {
 
     document.getElementById('inp-theme')!.addEventListener('change', async (e) => {
       this.settings.mapTheme = (e.target as HTMLSelectElement).value as AppSettings['mapTheme'];
+      delete this.settings.themeOverride;
       await localStore.saveSettings(this.settings);
       this.applyTheme();
     });
@@ -1971,14 +2026,38 @@ export class AppController {
 
   // ───────────────────────────── Badge & toast ─────────────────────────────
 
+  /** Pallino accanto al nome: verde = colonia raggiungibile, rosso = no, grigio = solo locale. */
   private updateSyncBadge(): void {
-    const el = document.getElementById('sync-badge')!;
-    if (this.sync.mode === 'remote') {
-      el.textContent = 'Condiviso';
-      el.className = 'badge badge-remote';
-    } else {
-      el.textContent = 'Locale';
-      el.className = 'badge badge-local';
+    if (this.sync.mode !== 'remote') {
+      this.setConnState('local');
+      return;
+    }
+    void this.checkConnection();
+  }
+
+  private setConnState(state: 'ok' | 'down' | 'local' | 'checking'): void {
+    const el = document.getElementById('sync-dot');
+    if (!el) return;
+    el.className = `conn-dot conn-${state}`;
+    el.title = {
+      ok: 'Collegato alla colonia: feromoni e classifica aggiornati',
+      down: 'Colonia non raggiungibile: le uscite restano sul telefono e si depositano appena torna la rete',
+      local: 'Nessun server configurato: tutto resta su questo dispositivo',
+      checking: 'Verifica della connessione in corso',
+    }[state];
+  }
+
+  private async checkConnection(): Promise<void> {
+    if (this.sync.mode !== 'remote') return this.setConnState('local');
+    if (!navigator.onLine) return this.setConnState('down');
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 8000);
+      const res = await fetch(`${this.settings.apiBaseUrl.replace(/\/+$/, '')}/api/health`, { signal: ctrl.signal, cache: 'no-store' });
+      window.clearTimeout(timer);
+      this.setConnState(res.ok ? 'ok' : 'down');
+    } catch {
+      this.setConnState('down');
     }
   }
 
@@ -2055,11 +2134,16 @@ interface Achievement {
 }
 
 /** Traguardi calcolati sul telefono dalle proprie uscite (il lato "gioco", senza dati al server). */
-function computeAchievements(rides: RideRecord[]): Achievement[] {
+type ServerStats = { km: number; rides: number; cells: number; pioneerCells: number; rank: number };
+
+function computeAchievements(rides: RideRecord[], srv: ServerStats | null = null): Achievement[] {
   const closed = rides.filter((r) => r.status !== 'review');
   const deposited = rides.filter((r) => r.status === 'deposited');
-  const km = closed.reduce((n, r) => n + r.distanceM, 0) / 1000;
-  const pioneer = deposited.reduce((n, r) => n + (r.pioneerCells || 0), 0);
+  // I totali del server contano anche le uscite fatte da altri dispositivi dello stesso profilo
+  const km = Math.max(closed.reduce((n, r) => n + r.distanceM, 0) / 1000, srv?.km ?? 0);
+  const pioneer = Math.max(deposited.reduce((n, r) => n + (r.pioneerCells || 0), 0), srv?.pioneerCells ?? 0);
+  const closedCount = Math.max(closed.length, srv?.rides ?? 0);
+  const depositedCount = Math.max(deposited.length, srv?.rides ?? 0);
   const night = closed.some((r) => {
     const h = new Date(r.startedAt).getHours();
     return h >= 21 || h < 6;
@@ -2070,22 +2154,22 @@ function computeAchievements(rides: RideRecord[]): Achievement[] {
   });
   const rated = deposited.some((r) => r.quality !== 1);
   return [
-    { icon: '🐣', title: 'Prima uscita', desc: 'Registra la tua prima uscita', done: closed.length >= 1 },
-    { icon: '🐜', title: 'Prima traccia', desc: 'Deposita i feromoni di un’uscita', done: deposited.length >= 1 },
+    { icon: '🐣', title: 'Prima uscita', desc: 'Registra la tua prima uscita', done: closedCount >= 1 },
+    { icon: '🐜', title: 'Prima traccia', desc: 'Deposita i feromoni di un’uscita', done: depositedCount >= 1 },
     { icon: '🧭', title: 'Formica esploratrice', desc: 'Passa per primə in una cella', done: pioneer >= 1 },
     { icon: '🗺️', title: 'Formica cartografa', desc: '100 celle pioniere', done: pioneer >= 100 },
     { icon: '🚲', title: '10 km', desc: '10 km registrati', done: km >= 10 },
     { icon: '🛣️', title: '100 km', desc: '100 km registrati', done: km >= 100 },
     { icon: '🌍', title: '1000 km', desc: '1000 km registrati', done: km >= 1000 },
-    { icon: '🔁', title: 'Costanza', desc: '10 uscite', done: closed.length >= 10 },
+    { icon: '🔁', title: 'Costanza', desc: '10 uscite', done: closedCount >= 10 },
     { icon: '🌙', title: 'Formica notturna', desc: 'Un’uscita partita dopo le 21', done: night },
     { icon: '🌅', title: 'Alba in sella', desc: 'Un’uscita partita tra le 5 e le 7', done: dawn },
     { icon: '⭐', title: 'Occhio critico', desc: 'Valuta un percorso ottimo o sconsigliato', done: rated },
   ];
 }
 
-function renderAchievements(rides: RideRecord[]): string {
-  return computeAchievements(rides)
+function renderAchievements(rides: RideRecord[], srv: ServerStats | null = null): string {
+  return computeAchievements(rides, srv)
     .map(
       (a) => `
       <div class="achv ${a.done ? 'done' : 'locked'}" title="${escapeAttr(a.desc)}">

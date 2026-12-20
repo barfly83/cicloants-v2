@@ -26,6 +26,19 @@ export function solarElevationDeg(date: Date, lat: number, lng: number): number 
   return Math.asin(Math.max(-1, Math.min(1, sinElev))) / rad;
 }
 
+/**
+ * Prossimo momento (con precisione di ~5 minuti) in cui la mappa passa da chiara a scura o
+ * viceversa, entro 26 ore. Serve per far durare la scelta a mano solo fino all'alba/tramonto.
+ */
+export function nextLightChange(from: Date, lat: number, lng: number): Date {
+  const start = isDark(from, lat, lng);
+  const step = 5 * 60_000;
+  for (let t = from.getTime() + step; t < from.getTime() + 26 * 3600_000; t += step) {
+    if (isDark(new Date(t), lat, lng) !== start) return new Date(t);
+  }
+  return new Date(from.getTime() + 12 * 3600_000);
+}
+
 /** Notte "da mappa scura": dal tramonto civile in poi (sole sotto i -3°, il cielo è già buio per leggere). */
 export function isDark(date: Date, lat: number, lng: number): boolean {
   return solarElevationDeg(date, lat, lng) < -3;
