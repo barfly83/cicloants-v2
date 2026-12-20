@@ -502,7 +502,7 @@ export class AppController {
     const btn = document.getElementById('btn-theme');
     if (!btn || !this.mapView) return;
     const night = this.mapView.getTheme() === 'night';
-    btn.textContent = night ? '☀️' : '🌙';
+    btn.innerHTML = `<svg class="ico"><use href="#i-${night ? 'sun' : 'moon'}"/></svg>`;
     btn.title = night ? 'Passa alla mappa chiara' : 'Passa alla mappa scura';
     btn.setAttribute('aria-label', btn.title);
   }

@@ -1,4 +1,4 @@
-import { cellToBoundary, cellToLatLng, getResolution } from 'h3-js';
+import { cellToLatLng, getResolution } from 'h3-js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
@@ -18,7 +18,8 @@ export type MapMode = 'planning' | 'ride';
 
 export type MapTheme = 'day' | 'night';
 const STYLE_URLS: Record<MapTheme, string> = {
-  day: 'https://tiles.openfreemap.org/styles/liberty',
+  // Positron: base grigio-pastello senza edifici 3D, così gli unici colori forti sono i feromoni
+  day: 'https://tiles.openfreemap.org/styles/positron',
   night: 'https://tiles.openfreemap.org/styles/dark',
 };
 const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
@@ -78,7 +79,10 @@ export class BikeMapView {
       attributionControl: { compact: true },
     });
 
-    this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    // Zoom e bussola solo con mouse (PC): sul telefono si usano le dita
+    if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+      this.map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+    }
     // Diagnostica: con ?debug nell'URL la mappa è raggiungibile dalla console come window.__cicloMap
     if (new URLSearchParams(location.search).has('debug')) {
       (window as unknown as { __cicloMap: maplibregl.Map }).__cicloMap = this.map;
@@ -185,12 +189,18 @@ export class BikeMapView {
     });
     this.map.addLayer(
       {
+        // Vista da lontano: celle da ~70 m come macchie sfumate che si fondono in una scia
+        // (prima erano esagoni pieni, "a blocchetti").
         id: 'pheromones-coarse-fill',
-        type: 'fill',
+        type: 'circle',
         source: 'pheromones-coarse',
+        layout: { 'circle-sort-key': ['get', 'intensity'] },
         paint: {
-          'fill-color': colorRamp,
-          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.25, 1, 0.6],
+          'circle-color': colorRamp,
+          // Raggio vicino alla distanza tra centri (~115 m): le macchie si fondono in una scia continua
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 9, 3, 12, 9, 13, 16, 14.5, 42, 16, 115],
+          'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.35, 1, 0.8],
+          'circle-blur': 0.85,
         },
       },
       beforeId
@@ -360,9 +370,8 @@ export class BikeMapView {
           const [lat, lng] = cellToLatLng(cell.h3);
           fine.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
         } else {
-          const ring = cellToBoundary(cell.h3, true); // [lng, lat][]
-          ring.push(ring[0]);
-          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [ring] } });
+          const [lat, lng] = cellToLatLng(cell.h3);
+          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
         }
       } catch {
         // cella non valida: ignorata
