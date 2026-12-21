@@ -445,3 +445,26 @@ test('anti-abuso: una traccia vera è plausibile, uno spruzzo di celle no', () =
   const spray = Array.from({ length: 800 }, () => ({ lat: 41.8 + rnd() * 0.15, lng: 12.4 + rnd() * 0.2 }));
   assert.equal(isPlausibleTrack(spray), false);
 });
+
+test('colonyPlan: la scia che gira attorno a una piazza resta una sola scia, senza tagli su strada', () => {
+  // Scia ovest→est con un'ansa larga 400 m a nord (come attorno a un giardino)
+  const pts: LatLng[] = [];
+  const lat0 = 41.894, lng0 = 12.49, mLng = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  for (let x = 0; x <= 2400; x += 4) {
+    const bump = x > 1000 && x < 1400 ? Math.sin(((x - 1000) / 400) * Math.PI) * 220 : 0;
+    pts.push({ lat: lat0 + bump / 111320, lng: lng0 + x / mLng });
+  }
+  const now = Date.now();
+  // L'ansa è pedalata meno del resto (come nei dati veri): i suoi esagoni grandi restano sotto
+  // la soglia di "scia" e il corridoio la taglia; la scia fine invece è continua.
+  const weightOf = new Map<string, number>();
+  for (let i = 0; i < pts.length; i++) {
+    const x = i * 4;
+    const h = llToCell(pts[i].lat, pts[i].lng, 12);
+    weightOf.set(h, Math.max(weightOf.get(h) ?? 0, x > 950 && x < 1450 ? 0.4 : 8));
+  }
+  const cells: PheromoneCell[] = [...weightOf].map(([h3, weight]) => ({ h3, weight, reportsCount: 1, updatedAt: now }));
+  const legs = colonyPlan(pts[0], pts[pts.length - 1], cells, now);
+  const trails = legs.filter((l) => l.kind === 'trail');
+  assert.equal(trails.length, 1, `tratti: ${legs.map((l) => l.kind).join(',')}`);
+});

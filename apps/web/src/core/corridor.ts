@@ -203,6 +203,14 @@ function followTrail(startH3: string, goalH3: string, fine: Map<string, number>)
 }
 
 const MAX_TRAIL_RUNS = 5;
+/** Un raccordo sulla scia fine tra due tratti è accettato se non allunga più di così. */
+const BRIDGE_MAX_RATIO = 2.2;
+
+function pathLength(pts: LatLng[]): number {
+  let d = 0;
+  for (let i = 1; i < pts.length; i++) d += haversineM(pts[i - 1], pts[i]);
+  return d;
+}
 
 /**
  * Piano del percorso "Scia della colonia" tra `from` e `to`: tratti sulla scia (tracciato reale)
@@ -234,29 +242,55 @@ export function colonyPlan(from: LatLng, to: LatLng, cells: PheromoneCell[], now
   }
   if (run.length) runs.push(run);
 
-  let candidates = runs
-    .map((r) => ({ first: r[0].best, last: r[r.length - 1].best }))
-    .filter((r) => haversineM(r.first, r.last) >= MIN_RUN_M);
-  if (candidates.length > MAX_TRAIL_RUNS) {
-    const keep = new Set(
-      candidates
-        .map((r, i) => ({ i, len: haversineM(r.first, r.last) }))
-        .sort((a, b) => b.len - a.len)
+  // Ogni tratto di scia lungo il corridoio, seguito sulla scia fine
+  const segments: LatLng[][] = [];
+  for (const r of runs) {
+    const pts = followTrail(
+      latLngToCell(r[0].best.lat, r[0].best.lng, PHEROMONE_H3_RES),
+      latLngToCell(r[r.length - 1].best.lat, r[r.length - 1].best.lng, PHEROMONE_H3_RES),
+      fine
+    );
+    if (pts && pts.length >= 2) segments.push(pts);
+  }
+
+  // Due tratti consecutivi si uniscono se la scia fine li collega davvero (es. la scia gira attorno
+  // a una piazza mentre il corridoio a esagoni grandi la taglia in diagonale): si va su strada solo
+  // dove la scia manca.
+  const merged: LatLng[][] = [];
+  for (const seg of segments) {
+    const last = merged[merged.length - 1];
+    if (last) {
+      const a = last[last.length - 1];
+      const b = seg[0];
+      const bridge = followTrail(
+        latLngToCell(a.lat, a.lng, PHEROMONE_H3_RES),
+        latLngToCell(b.lat, b.lng, PHEROMONE_H3_RES),
+        fine
+      );
+      const direct = haversineM(a, b);
+      if (bridge && pathLength(bridge) <= Math.max(direct * BRIDGE_MAX_RATIO, direct + 300)) {
+        merged[merged.length - 1] = [...last, ...bridge.slice(1), ...seg.slice(1)];
+        continue;
+      }
+    }
+    merged.push(seg);
+  }
+
+  let kept = merged.filter((m) => pathLength(m) >= MIN_RUN_M);
+  if (kept.length > MAX_TRAIL_RUNS) {
+    const longest = new Set(
+      kept
+        .map((m, i) => ({ i, len: pathLength(m) }))
+        .sort((x, y) => y.len - x.len)
         .slice(0, MAX_TRAIL_RUNS)
         .map((x) => x.i)
     );
-    candidates = candidates.filter((_, i) => keep.has(i));
+    kept = kept.filter((_, i) => longest.has(i));
   }
 
   const legs: ColonyLeg[] = [];
   let cursor = from;
-  for (const r of candidates) {
-    const pts = followTrail(
-      latLngToCell(r.first.lat, r.first.lng, PHEROMONE_H3_RES),
-      latLngToCell(r.last.lat, r.last.lng, PHEROMONE_H3_RES),
-      fine
-    );
-    if (!pts || pts.length < 2) continue;
+  for (const pts of kept) {
     if (haversineM(cursor, pts[0]) > 15) legs.push({ kind: 'road', from: cursor, to: pts[0] });
     legs.push({ kind: 'trail', points: pts });
     cursor = pts[pts.length - 1];
