@@ -1,6 +1,6 @@
 # Come funziona CicloAnts
 
-> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove lə ciclistə hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
+> **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove lɜ ciclistɜ hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
 
 ## Le formiche e la stigmergia
 
@@ -18,7 +18,7 @@ Il celebre esperimento del **doppio ponte** (Deneubourg et al., 1990; Goss et al
 
 Marco **Dorigo** (1992) trasformò questa idea in un algoritmo di ottimizzazione, l'**Ant System**, capostipite della famiglia *Ant Colony Optimization* (ACO).
 
-## Dalle formiche allə ciclistə
+## Dalle formiche allɜ ciclistɜ
 
 | Formiche | CicloAnts |
 |---|---|
@@ -28,7 +28,7 @@ Marco **Dorigo** (1992) trasformò questa idea in un algoritmo di ottimizzazione
 | Formica esploratrice | Cella **pioniera**: la prima volta che qualcunə passa da lì |
 | Evaporazione | Decadimento esponenziale nel tempo (oggi **spento**, vedi sotto) |
 | Biforcazione del sentiero | Scelta tra le alternative di percorso |
-| Pista d'élite | Tratto rosso sulla mappa |
+| Il percorso che massimizza la saggezza collettiva | Tratto rosso sulla mappa |
 
 C'è una differenza importante: le formiche cercano il percorso più **corto**. CicloAnts no. Unə ciclistə che allunga di 300 m per evitare un vialone a quattro corsie sta dicendo qualcosa di prezioso, e quel "voto con le ruote" è proprio ciò che vogliamo raccogliere.
 
@@ -95,13 +95,13 @@ punteggio = (1 − α) · punteggio_distanza + α · punteggio_feromoni
 
 - `punteggio_distanza` = distanza del percorso più corto / distanza di questo percorso (1 per il più corto);
 - `punteggio_feromoni` = intensità media dei feromoni lungo il percorso (da 0 a 1);
-- `α` è il cursore **Peso feromoni**: con α = 0 vince il più corto, con α = 1 vince quello più battuto dallə ciclistə. Il valore predefinito è 0.7, cioè fidarsi della colonia senza ignorare del tutto la distanza.
+- `α` è il cursore **Peso feromoni**: con α = 0 vince il più corto, con α = 1 vince quello più battuto dallɜ ciclistɜ. Il valore predefinito è 0.7, cioè fidarsi della colonia senza ignorare del tutto la distanza.
 
-Il percorso calcolato corre sulla mezzeria della strada, mentre lə ciclistə possono essere passatə sul marciapiede o sulla corsia opposta. Per questo, per ogni punto del percorso, si guarda la cella e le sei celle vicine (tolleranza di circa 20 m).
+Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ possono essere passatɜ sul marciapiede o sulla corsia opposta. Per questo, per ogni punto del percorso, si guarda la cella e le sei celle vicine (tolleranza di circa 20 m).
 
 ## La mappa
 
-- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatə lə ciclistə, comprese le scorciatoie che non sono sulla mappa.
+- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa.
 - **Da lontano** le celle sono sommate in esagoni di circa 76 m, per vedere a colpo d'occhio le zone più battute.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
@@ -112,7 +112,7 @@ La scala dei feromoni è la stessa della prima versione:
 | 🔵 Azzurro | pochi passaggi: traccia appena tracciata |
 | 🟢 Verde | percorso discretamente usato |
 | 🟠 Arancio | percorso molto popolare |
-| 🔴 Rosso | **tratto d'élite**, massima saggezza collettiva |
+| 🔴 Rosso | il **percorso che massimizza la saggezza collettiva** |
 
 La scala è **logaritmica e relativa** alla zona che stai guardando: il rosso corrisponde ai tratti più battuti del quadro (95° percentile, con un minimo di 8 passaggi). Così sia le vie con due passaggi sia quelle con duecento restano distinguibili, invece di diventare tutto rosso man mano che la comunità cresce.
 
@@ -128,7 +128,7 @@ Classifica totale e del mese. In classifica compare solo uno **pseudonimo** che 
 
 ## Il tasto SOS: perché c'è
 
-Chi pedala in città lo sa: lə ciclistə sono spesso oggetto di soprusi in strada. Insulti, sorpassi rasenti fatti apposta per spaventare, portiere aperte senza guardare, inseguimenti, aggressioni vere e proprie. A questo si somma il rischio di violenza a cui le donne che fanno sport all'aperto sono esposte ogni giorno: molestie, pedinamenti, aggressioni durante un allenamento o un rientro serale.
+Chi pedala in città lo sa: lɜ ciclistɜ sono spesso oggetto di soprusi in strada. Insulti, sorpassi rasenti fatti apposta per spaventare, portiere aperte senza guardare, inseguimenti, aggressioni vere e proprie. A questo si somma il rischio di violenza a cui le donne che fanno sport all'aperto sono esposte ogni giorno: molestie, pedinamenti, aggressioni durante un allenamento o un rientro serale.
 
 Per questo in modalità Pedala il tasto **SOS** è sempre a portata di pollice. Non è un accessorio: in certi momenti è un salvavita.
 
@@ -146,7 +146,7 @@ Il contatto di emergenza è salvato **solo sul telefono**: il server non sa null
 - **La traccia completa resta sul telefono.** Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico): niente orari, niente velocità, niente sequenza del viaggio.
 - **I primi e gli ultimi 300 m vengono tagliati** prima del deposito (regolabile da 100 a 800 m nel Profilo), così casa e ufficio non compaiono.
 - Per la classifica il server conserva per ogni pseudonimo **solo dei totali** (km, uscite, celle, celle pioniere).
-- **Registro dei depositi per 30 giorni**: per poter cancellare i feromoni finti di chi fa il furbo, il server ricorda per 30 giorni quali celle sono arrivate da quale profilo anonimo (solo le celle già tagliate, senza orari di passaggio né ordine). Dopo 30 giorni la riga viene cancellata e il deposito non è più collegabile a nessunə.
+- **Registro dei depositi per 30 giorni**: per poter cancellare i feromoni finti di chi bara, il server ricorda per 30 giorni quali celle sono arrivate da quale profilo anonimo (solo le celle già tagliate, senza orari di passaggio né ordine). Dopo 30 giorni la riga viene cancellata e il deposito non è più collegabile a nessunə.
 - **Nessun indirizzo IP salvato.** Per limitare i profili usa e getta il server conta quanti profili nuovi e quante celle arrivano ogni giorno dalla stessa rete, usando un'impronta cifrata che cambia ogni giorno: non permette di risalire all'IP né di collegare giorni diversi, e si cancella dopo 48 ore.
 - Contatti SOS, bozze dei punti di interesse e storico delle uscite restano solo sul dispositivo.
 
@@ -159,12 +159,3 @@ La mappa è pubblica e chiunque può depositare feromoni, quindi qualcunə potre
 - **Moderazione**: un profilo che deposita feromoni finti può essere sospeso, e i suoi depositi degli ultimi 30 giorni vengono tolti dalla mappa e dalla classifica.
 
 Se un tuo invio supera il tetto del giorno non va perso: resta in attesa sul telefono e parte il giorno dopo.
-
-## Riferimenti
-
-- P.-P. Grassé (1959), *La reconstruction du nid et les coordinations interindividuelles chez Bellicositermes natalensis et Cubitermes sp.*: la nascita del concetto di stigmergia.
-- S. Goss, S. Aron, J.-L. Deneubourg, J. M. Pasteels (1989), *Self-organized shortcuts in the Argentine ant*, Naturwissenschaften.
-- J.-L. Deneubourg, S. Aron, S. Goss, J. M. Pasteels (1990), *The self-organizing exploratory pattern of the Argentine ant*, Journal of Insect Behavior.
-- M. Dorigo (1992), *Optimization, Learning and Natural Algorithms*, tesi di dottorato, Politecnico di Milano.
-- M. Dorigo, V. Maniezzo, A. Colorni (1996), *Ant System: optimization by a colony of cooperating agents*, IEEE Transactions on Systems, Man, and Cybernetics.
-- [H3: indice geospaziale esagonale](https://h3geo.org/) · [BRouter](https://brouter.de/) · [OpenStreetMap](https://www.openstreetmap.org/)

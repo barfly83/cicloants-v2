@@ -31,6 +31,9 @@ async function refusal(res: Response, fallback: string): Promise<ServerRefusal> 
 /** Massimo di celle per singolo invio (il server ne accetta fino a 1000). */
 export const PHEROMONE_UPLOAD_CHUNK = 800;
 
+/** Classifica di oggi, del mese o di sempre. */
+export type LeaderboardPeriod = 'day' | 'month' | 'all';
+
 export interface LeaderboardRider {
   alias: string;
   km: number;
@@ -75,7 +78,7 @@ export interface SyncAdapter {
    * `chunkIndex` = 0 per il primo blocco di un'uscita (conta come una uscita in classifica).
    */
   submitPheromoneCells(h3Cells: string[], quality?: number, chunkIndex?: number): Promise<DepositResult>;
-  fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard>;
+  fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard>;
   setAlias(alias: string): Promise<string>;
   fetchPois(bbox?: BBox): Promise<CommunityPoi[]>;
   publishPoi(input: {
@@ -100,7 +103,7 @@ export class LocalOnlySyncAdapter implements SyncAdapter {
     return { accepted: h3Cells.length, pioneer: 0 };
   }
 
-  async fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard> {
+  async fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard> {
     return { period, riders: [], me: null };
   }
 
@@ -231,7 +234,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
     return { accepted: data.accepted ?? 0, pioneer: data.pioneer ?? 0 };
   }
 
-  async fetchLeaderboard(period: 'all' | 'month'): Promise<Leaderboard> {
+  async fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard> {
     let headers: HeadersInit = {};
     try {
       headers = { Authorization: `Bearer ${await this.ensureToken()}` };

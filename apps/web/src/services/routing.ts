@@ -159,7 +159,7 @@ function deriveStepsFromGeometry(coords: LatLng[], totalDurationSec: number): Ro
   }
 
   steps.push({
-    instruction: 'Sei arrivato a destinazione',
+    instruction: 'Destinazione raggiunta',
     streetName: '',
     distanceM: segAccum,
     durationSec: segAccum / Math.max(2, avgSpeed),
@@ -171,12 +171,12 @@ function deriveStepsFromGeometry(coords: LatLng[], totalDurationSec: number): Ro
 }
 
 async function fetchBrouterProfile(
-  from: LatLng,
-  to: LatLng,
+  points: LatLng[],
   profile: 'trekking' | 'safety' | 'fastbike',
   label: string
 ): Promise<PlannedRoute | null> {
-  const lonlats = `${from.lng.toFixed(6)},${from.lat.toFixed(6)}|${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
+  // BRouter accetta più punti: A|tappa1|…|B
+  const lonlats = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
   const url = `${BROUTER_BASE}?lonlats=${encodeURIComponent(lonlats)}&profile=${profile}&alternativeidx=0&format=geojson`;
 
   const res = await fetch(url);
@@ -226,11 +226,11 @@ function computeLength(coords: LatLng[]): number {
  * Calcola alternative ciclabili via BRouter (non ancora ordinate).
  * L'ordinamento per distanza + feromoni (α) lo fa `rankRoutes` con le celle della zona del percorso.
  */
-export async function planBikeRoutes(from: LatLng, to: LatLng): Promise<PlannedRoute[]> {
+export async function planBikeRoutes(points: LatLng[]): Promise<PlannedRoute[]> {
   const jobs = await Promise.allSettled([
-    fetchBrouterProfile(from, to, 'safety', 'Sicuro: ciclabili e vie tranquille'),
-    fetchBrouterProfile(from, to, 'trekking', 'Equilibrato'),
-    fetchBrouterProfile(from, to, 'fastbike', 'Veloce: strade principali'),
+    fetchBrouterProfile(points, 'safety', 'Sicuro: ciclabili e vie tranquille'),
+    fetchBrouterProfile(points, 'trekking', 'Equilibrato'),
+    fetchBrouterProfile(points, 'fastbike', 'Veloce: strade principali'),
   ]);
 
   const unique = new Map<string, PlannedRoute>();
@@ -266,7 +266,7 @@ export async function planColonyRoute(legs: ColonyLeg[]): Promise<PlannedRoute |
       if (direct < 40) {
         return { coords: [leg.from, leg.to], distM: direct, durSec: direct / 4.2, elevM: 0 };
       }
-      const r = await fetchBrouterProfile(leg.from, leg.to, 'trekking', '').catch(() => null);
+      const r = await fetchBrouterProfile([leg.from, leg.to], 'trekking', '').catch(() => null);
       if (!r) return null;
       return { coords: r.coordinates, distM: r.distanceM, durSec: r.durationSec, elevM: r.elevationGainM };
     })

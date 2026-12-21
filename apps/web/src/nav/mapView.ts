@@ -64,6 +64,7 @@ export class BikeMapView {
   private draftMarkers: maplibregl.Marker[] = [];
   private startMarker: maplibregl.Marker | null = null;
   private endMarker: maplibregl.Marker | null = null;
+  private viaMarkers: maplibregl.Marker[] = [];
   private pendingRoute: PlannedRoute | null = null;
   private pendingCells: PheromoneCell[] = [];
   private pendingTrack: TrackPoint[] = [];
@@ -212,7 +213,7 @@ export class BikeMapView {
     );
 
     // Feromoni di dettaglio: celle res 12 (~11 m) disegnate come dischi sovrapposti, che formano
-    // un "nastro" colorato lungo il passaggio reale dellə ciclistə (marciapiedi e scorciatoie compresi).
+    // un "nastro" colorato lungo il passaggio reale dellɜ ciclistɜ (marciapiedi e scorciatoie compresi).
     this.map.addSource('pheromones-fine', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
@@ -316,7 +317,7 @@ export class BikeMapView {
       this.map.easeTo({
         center: pos ? [pos.lng, pos.lat] : this.map.getCenter(),
         pitch: 56,
-        zoom: 17.3,
+        zoom: 18.3,
         bearing: targetBearing,
         padding: rideCameraPadding(),
         duration: 650,
@@ -343,7 +344,8 @@ export class BikeMapView {
     if (this.mode === 'ride') {
       this.currentBearing = lerpAngleDeg(this.currentBearing, headingDeg, 0.25);
       // Zoom dinamico: più stretto a basse velocità / svolte, leggermente più ampio in velocità
-      const dynamicZoom = speedKmh > 25 ? 16.4 : speedKmh > 15 ? 17.0 : 17.5;
+      // (un gradino più vicino del primo tentativo: in sella si vedeva tutto troppo da lontano)
+      const dynamicZoom = speedKmh > 25 ? 17.4 : speedKmh > 15 ? 18.0 : 18.5;
       this.map.easeTo({
         center: [pos.lng, pos.lat],
         bearing: this.currentBearing,
@@ -474,11 +476,20 @@ export class BikeMapView {
     this.map.fitBounds(bounds, { padding: 72, pitch: 0, bearing: 0, duration: 600 });
   }
 
-  setPlanEndpoints(start: LatLng | null, end: LatLng | null): void {
+  setPlanEndpoints(start: LatLng | null, end: LatLng | null, vias: Array<LatLng | null> = []): void {
     this.startMarker?.remove();
     this.endMarker?.remove();
     this.startMarker = null;
     this.endMarker = null;
+    for (const m of this.viaMarkers) m.remove();
+    this.viaMarkers = [];
+    vias.forEach((v, i) => {
+      if (!v) return;
+      const el = document.createElement('div');
+      el.className = 'endpoint-pin endpoint-via';
+      el.textContent = String(i + 1);
+      this.viaMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([v.lng, v.lat]).addTo(this.map));
+    });
 
     if (start) {
       const el = document.createElement('div');

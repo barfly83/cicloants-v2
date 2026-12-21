@@ -59,13 +59,32 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Schwa (ə, ɜ): molti font di sistema non le hanno e il browser le prende da un altro font,
+   più grande. Le si prende sempre da Roboto (Apache 2.0), ritagliata solo su questi segni. */
+@font-face {
+  font-family: 'CicloSchwa';
+  src: url('/fonts/schwa-Regular.woff2') format('woff2');
+  font-weight: 100 550;
+  font-display: swap;
+  unicode-range: U+018F, U+0190, U+0259, U+025C;
+}
+@font-face {
+  font-family: 'CicloSchwa';
+  src: url('/fonts/schwa-Bold.woff2') format('woff2');
+  font-weight: 551 1000;
+  font-display: swap;
+  unicode-range: U+018F, U+0190, U+0259, U+025C;
+}
+
+button, input, select, textarea { font-family: inherit; }
+
 html, body, #app {
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'CicloSchwa', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   background: #e2e8f0;
   color: var(--ink);
 }
@@ -683,6 +702,9 @@ input:focus, select:focus, textarea:focus {
 }
 .endpoint-start { background: #0f766e; }
 .endpoint-end { background: #d97706; }
+.endpoint-via { background: #6366f1; width: 24px; height: 24px; font-size: 12px; }
+.plan-tools { margin-top: -4px; }
+.plan-tools .btn-secondary { flex: 1; }
 .poi-pin {
   width: 32px;
   height: 32px;
@@ -818,6 +840,7 @@ input:focus, select:focus, textarea:focus {
   cursor: pointer;
 }
 .chip.active { background: var(--primary-soft-2); border-color: var(--primary); color: var(--primary-dark); }
+:root.map-night .chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 
 .ride-review { border: 2px solid var(--accent); }
 .ride-row-head {

@@ -1,0 +1,1 @@
+schwa-Regular.woff2 e schwa-Bold.woff2: sottoinsieme (solo ə ɜ Ə Ɛ) di Roboto, © Google, licenza Apache 2.0 — https://github.com/googlefonts/roboto

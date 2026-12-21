@@ -50,6 +50,11 @@ function parseBBox(url: URL): { s: number; w: number; n: number; e: number } | n
 function monthKey(ms: number): string {
   return new Date(ms).toISOString().slice(0, 7);
 }
+/** Giorno per la classifica giornaliera: ora italiana, "AAAA-MM-GG". */
+const ROME_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' });
+function dayKey(ms: number): string {
+  return ROME_DAY.format(new Date(ms));
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function baseHeaders(env: Env): HeadersInit {
@@ -418,7 +423,7 @@ export default {
         const rides = firstChunk ? 1 : 0;
         await env.DB.prepare(
           `INSERT INTO rider_stats (public_key_hash, period, km, rides, cells, pioneer_cells, updated_at)
-           VALUES (?1, 'all', ?2, ?3, ?4, ?5, ?6), (?1, ?7, ?2, ?3, ?4, ?5, ?6)
+           VALUES (?1, 'all', ?2, ?3, ?4, ?5, ?6), (?1, ?7, ?2, ?3, ?4, ?5, ?6), (?1, ?8, ?2, ?3, ?4, ?5, ?6)
            ON CONFLICT(public_key_hash, period) DO UPDATE SET
              km = km + excluded.km,
              rides = rides + excluded.rides,
@@ -426,8 +431,15 @@ export default {
              pioneer_cells = pioneer_cells + excluded.pioneer_cells,
              updated_at = excluded.updated_at`
         )
-          .bind(session.sub, km, rides, validCells.length, pioneer, now, monthKey(now))
+          .bind(session.sub, km, rides, validCells.length, pioneer, now, monthKey(now), dayKey(now))
           .run();
+        // Classifica giornaliera: le righe dei giorni passati non servono più (si tiene ieri)
+        if (firstChunk) {
+          await env.DB.prepare("DELETE FROM rider_stats WHERE length(period) = 10 AND period < ?")
+            .bind(dayKey(now - 2 * 86_400_000))
+            .run()
+            .catch(() => {});
+        }
 
         // Anti-abuso 3: registro dei depositi per 30 giorni (solo per poter annullare i feromoni
         // di un profilo bloccato); le righe più vecchie si cancellano qui.
@@ -446,7 +458,8 @@ export default {
 
       // 4b) Classifica anonima delle formiche cicliste (?period=all|month)
       if (path === '/api/leaderboard' && request.method === 'GET') {
-        const period = url.searchParams.get('period') === 'month' ? monthKey(Date.now()) : 'all';
+        const p = url.searchParams.get('period');
+        const period = p === 'month' ? monthKey(Date.now()) : p === 'day' ? dayKey(Date.now()) : 'all';
         const rows = await env.DB.prepare(
           `SELECT s.public_key_hash AS id, COALESCE(i.alias, 'Formica') AS alias,
                   round(s.km, 1) AS km, s.rides, s.cells, s.pioneer_cells AS pioneerCells

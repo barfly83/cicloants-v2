@@ -36,13 +36,14 @@ import {
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
 import { planBikeRoutes, planColonyRoute, searchPlace } from '../services/routing';
-import { colonyPlan } from '../core/corridor';
+import { colonyPlan, type ColonyLeg } from '../core/corridor';
 import {
   PHEROMONE_UPLOAD_CHUNK,
   ServerRefusal,
   createSyncAdapter,
   type BBox,
   type Leaderboard,
+  type LeaderboardPeriod,
   type PheromoneResolution,
   type SyncAdapter,
 } from '../services/syncAdapter';
@@ -51,6 +52,8 @@ import { renderMarkdown } from './markdown';
 
 type Tab = 'plan' | 'ride' | 'rides' | 'colony' | 'profile' | 'info';
 type SheetSize = 'peek' | 'half' | 'full';
+/** Tappe intermedie massime (BRouter e la scia lavorano tratto per tratto). */
+const MAX_VIAS = 5;
 
 const ARROW_BY_MANEUVER: Record<RouteStep['maneuverType'], string> = {
   depart: '↑',
@@ -100,7 +103,7 @@ export class AppController {
   private communityPois: CommunityPoi[] = [];
   private drafts: PoiDraft[] = [];
   private rides: RideRecord[] = [];
-  private leaderboardPeriod: 'all' | 'month' = 'all';
+  private leaderboardPeriod: LeaderboardPeriod = 'day';
 
   // Registrazione in corso
   private rideStartedAt = 0;
@@ -121,7 +124,12 @@ export class AppController {
   private sirenCtx: AudioContext | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private toastTimer: number | null = null;
-  private pickingEndpoint: 'start' | 'end' = 'start';
+  /** Prossimo tocco sulla mappa in Pianifica: A, B o una tappa intermedia (indice). */
+  private pickingEndpoint: 'start' | 'end' | number = 'start';
+  /** Tappe intermedie tra A e B, nell'ordine. */
+  private vias: Array<{ point: LatLng | null; label: string }> = [];
+  /** Tappe non ancora raggiunte durante la navigazione (per i ricalcoli fuori percorso). */
+  private rideVias: LatLng[] = [];
   private repositioningDraftId: string | null = null;
   private boundsTimer: number | null = null;
   private sheetSize: SheetSize = 'half';
@@ -240,7 +248,13 @@ export class AppController {
         return;
       }
       if (this.activeTab === 'plan') {
-        if (this.pickingEndpoint === 'start') {
+        const picking = this.pickingEndpoint;
+        if (typeof picking === 'number' && this.vias[picking]) {
+          this.vias[picking].point = pos;
+          this.vias[picking].label = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
+          this.pickingEndpoint = this.endPoint ? 'start' : 'end';
+          this.toast(`Tappa ${picking + 1} impostata.`);
+        } else if (this.pickingEndpoint !== 'end') {
           this.startPoint = pos;
           this.startLabel = `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`;
           this.pickingEndpoint = 'end';
@@ -251,7 +265,7 @@ export class AppController {
           this.pickingEndpoint = 'start';
           this.toast('Destinazione B impostata. Premi "Calcola percorso".');
         }
-        this.mapView.setPlanEndpoints(this.startPoint, this.endPoint);
+        this.updatePlanMarkers();
         this.renderSheetContent();
       }
     };
@@ -280,6 +294,8 @@ export class AppController {
     // ── Navigatore / registrazione ──
     this.navigator.onUpdate = (t) => {
       this.mapView.updateBikePosition(t.position, t.headingDeg, t.speedKmh, this.inRideMode);
+      // Tappa raggiunta (entro 60 m): non conta più nei ricalcoli
+      if (this.rideVias.length && haversineM(t.position, this.rideVias[0]) < 60) this.rideVias.shift();
       this.mapView.setRecordedTrack(t.trackPoints);
 
       document.getElementById('tel-speed')!.textContent = String(Math.round(t.speedKmh));
@@ -554,6 +570,10 @@ export class AppController {
     document.getElementById('onboarding')!.classList.remove('hidden');
   }
 
+  private onboardingSteps(): number {
+    return document.querySelectorAll('.onboarding-step').length;
+  }
+
   private renderOnboardingStep(): void {
     document.querySelectorAll<HTMLElement>('.onboarding-step').forEach((el) => {
       el.classList.toggle('hidden', Number(el.dataset.step) !== this.onboardingStep);
@@ -561,13 +581,13 @@ export class AppController {
     document.querySelectorAll<HTMLElement>('.onboarding-dots span').forEach((el, i) => {
       el.classList.toggle('active', i === this.onboardingStep);
     });
-    const last = this.onboardingStep === 2;
+    const last = this.onboardingStep === this.onboardingSteps() - 1;
     document.getElementById('btn-onb-next')!.textContent = last ? 'Attiva la posizione' : 'Avanti';
     document.getElementById('btn-onb-skip')!.textContent = last ? 'Più tardi' : 'Salta';
   }
 
   private async nextOnboardingStep(): Promise<void> {
-    if (this.onboardingStep < 2) {
+    if (this.onboardingStep < this.onboardingSteps() - 1) {
       this.onboardingStep++;
       this.renderOnboardingStep();
       return;
@@ -603,6 +623,21 @@ export class AppController {
   // ── Pianifica ──
 
   private renderPlanSheet(body: HTMLElement): void {
+    const viaRows = this.vias
+      .map(
+        (v, i) => `
+      <div class="field via-field">
+        <span>Tappa ${i + 1}</span>
+        <div class="search-row">
+          <input id="inp-via-${i}" type="search" enterkeyhint="search" placeholder="Cerca indirizzo" value="${escapeAttr(v.label)}" />
+          <button id="btn-pick-via-${i}" class="btn-secondary" title="Scegli sulla mappa">🗺️</button>
+          <button id="btn-search-via-${i}" class="btn-secondary">Cerca</button>
+          <button id="btn-del-via-${i}" class="btn-secondary" title="Togli la tappa" aria-label="Togli la tappa ${i + 1}">✕</button>
+        </div>
+        <div id="sug-via-${i}" class="suggest-list hidden"></div>
+      </div>`
+      )
+      .join('');
     body.innerHTML = `
       <div class="field">
         <span>Partenza (A)</span>
@@ -613,6 +648,7 @@ export class AppController {
         </div>
         <div id="sug-start" class="suggest-list hidden"></div>
       </div>
+      ${viaRows}
       <div class="field">
         <span>Destinazione (B)</span>
         <div class="search-row">
@@ -621,8 +657,12 @@ export class AppController {
         </div>
         <div id="sug-end" class="suggest-list hidden"></div>
       </div>
+      <div class="btn-row plan-tools">
+        <button id="btn-swap" class="btn-secondary" title="Inverti partenza e destinazione">⇅ Inverti A e B</button>
+        <button id="btn-add-via" class="btn-secondary" ${this.vias.length >= MAX_VIAS ? 'disabled' : ''}>＋ Tappa</button>
+      </div>
       <label class="field-inline">
-        <span>Peso feromoni α</span>
+        <span>Peso feromoni</span>
         <input id="inp-alpha" type="range" min="0" max="1" step="0.05" value="${this.settings.alpha}" />
         <strong id="alpha-val">${Math.round(this.settings.alpha * 100)}%</strong>
       </label>
@@ -633,9 +673,9 @@ export class AppController {
       <p class="hint">Tocca la mappa per impostare A → B, oppure premi <strong>Pedala</strong> per registrare un'uscita libera: è così che si costruisce la mappa dei feromoni.</p>
     `;
 
-    const bindGeocode = (which: 'start' | 'end') => {
-      const inp = document.getElementById(`inp-${which}`) as HTMLInputElement;
-      const sug = document.getElementById(`sug-${which}`)!;
+    const bindGeocode = (key: string, onPick: (r: { lat: number; lng: number; label: string }) => void) => {
+      const inp = document.getElementById(`inp-${key}`) as HTMLInputElement;
+      const sug = document.getElementById(`sug-${key}`)!;
       const run = async () => {
         try {
           const results = await searchPlace(inp.value, this.navigator.getLastPosition() ?? this.mapView.getCenter());
@@ -649,16 +689,10 @@ export class AppController {
             const btn = document.createElement('button');
             btn.textContent = r.label;
             btn.addEventListener('click', () => {
-              if (which === 'start') {
-                this.startPoint = { lat: r.lat, lng: r.lng };
-                this.startLabel = r.label;
-              } else {
-                this.endPoint = { lat: r.lat, lng: r.lng };
-                this.endLabel = r.label;
-              }
+              onPick(r);
               inp.value = r.label;
               sug.classList.add('hidden');
-              this.mapView.setPlanEndpoints(this.startPoint, this.endPoint);
+              this.updatePlanMarkers();
               this.mapView.centerOn({ lat: r.lat, lng: r.lng }, 15);
             });
             sug.appendChild(btn);
@@ -668,13 +702,54 @@ export class AppController {
           this.toast(err instanceof Error ? err.message : 'Errore nella ricerca indirizzi');
         }
       };
-      document.getElementById(`btn-search-${which}`)!.addEventListener('click', () => void run());
+      document.getElementById(`btn-search-${key}`)!.addEventListener('click', () => void run());
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') void run();
       });
     };
-    bindGeocode('start');
-    bindGeocode('end');
+    bindGeocode('start', (r) => {
+      this.startPoint = { lat: r.lat, lng: r.lng };
+      this.startLabel = r.label;
+    });
+    bindGeocode('end', (r) => {
+      this.endPoint = { lat: r.lat, lng: r.lng };
+      this.endLabel = r.label;
+    });
+    this.vias.forEach((v, i) => {
+      bindGeocode(`via-${i}`, (r) => {
+        v.point = { lat: r.lat, lng: r.lng };
+        v.label = r.label;
+      });
+      document.getElementById(`btn-pick-via-${i}`)!.addEventListener('click', () => {
+        this.pickingEndpoint = i;
+        this.toast(`Tocca la mappa per scegliere la tappa ${i + 1}.`);
+        this.setSheetSize('peek');
+      });
+      document.getElementById(`btn-del-via-${i}`)!.addEventListener('click', () => {
+        this.vias.splice(i, 1);
+        if (typeof this.pickingEndpoint === 'number') this.pickingEndpoint = this.endPoint ? 'start' : 'end';
+        this.updatePlanMarkers();
+        this.renderSheetContent();
+      });
+    });
+
+    document.getElementById('btn-swap')!.addEventListener('click', () => {
+      [this.startPoint, this.endPoint] = [this.endPoint, this.startPoint];
+      [this.startLabel, this.endLabel] = [this.endLabel, this.startLabel];
+      this.vias.reverse();
+      this.routes = [];
+      this.selectedRoute = null;
+      this.mapView.setRoute(null);
+      this.updatePlanMarkers();
+      this.renderSheetContent();
+      if (this.startPoint && this.endPoint) void this.calculateRoutes();
+    });
+    document.getElementById('btn-add-via')!.addEventListener('click', () => {
+      if (this.vias.length >= MAX_VIAS) return;
+      this.vias.push({ point: null, label: '' });
+      this.renderSheetContent();
+      (document.getElementById(`inp-via-${this.vias.length - 1}`) as HTMLInputElement | null)?.focus();
+    });
 
     document.getElementById('btn-here-start')!.addEventListener('click', () => {
       this.getCurrentPosition()
@@ -682,7 +757,7 @@ export class AppController {
           this.startPoint = pos;
           this.startLabel = 'La mia posizione';
           (document.getElementById('inp-start') as HTMLInputElement).value = this.startLabel;
-          this.mapView.setPlanEndpoints(this.startPoint, this.endPoint);
+          this.updatePlanMarkers();
         })
         .catch((err) => this.toast(err instanceof Error ? err.message : 'Posizione non disponibile'));
     });
@@ -750,6 +825,14 @@ export class AppController {
     }
   }
 
+  private updatePlanMarkers(): void {
+    this.mapView.setPlanEndpoints(
+      this.startPoint,
+      this.endPoint,
+      this.vias.map((v) => v.point)
+    );
+  }
+
   private async calculateRoutes(): Promise<void> {
     if (!this.startPoint || !this.endPoint) {
       this.toast('Imposta prima Partenza (A) e Destinazione (B).');
@@ -757,7 +840,8 @@ export class AppController {
     }
     this.toast('Calcolo percorsi ciclabili con BRouter...');
     try {
-      const routes = await this.planWithColony(this.startPoint, this.endPoint);
+      const vias = this.vias.map((v) => v.point).filter((p): p is LatLng => p !== null);
+      const routes = await this.planWithColony([this.startPoint, ...vias, this.endPoint]);
       this.routes = rankRoutes(routes, this.routeCells, this.settings.alpha);
       this.selectedRoute = this.routes[0];
       this.mapView.setRoute(this.selectedRoute);
@@ -773,19 +857,29 @@ export class AppController {
    * battute tra A e B, anche se nessuna alternativa di BRouter ci passa. Lascia in
    * `this.routeCells` le celle della zona, per il punteggio α.
    */
-  private async planWithColony(from: LatLng, to: LatLng): Promise<PlannedRoute[]> {
-    // Celle in tutta la zona tra A e B (con margine): la scia può correre parallela ai percorsi
-    const d = haversineM(from, to);
-    const padLat = Math.min(0.05, Math.max(0.006, (d * 0.35) / 111_000));
-    const padLng = padLat / Math.cos((((from.lat + to.lat) / 2) * Math.PI) / 180);
+  private async planWithColony(points: LatLng[]): Promise<PlannedRoute[]> {
+    // Celle in tutta la zona del viaggio (con margine): la scia può correre parallela ai percorsi
+    let longest = 0;
+    for (let i = 1; i < points.length; i++) longest = Math.max(longest, haversineM(points[i - 1], points[i]));
+    const midLat = points.reduce((n, p) => n + p.lat, 0) / points.length;
+    const padLat = Math.min(0.05, Math.max(0.006, (longest * 0.35) / 111_000));
+    const padLng = padLat / Math.cos((midLat * Math.PI) / 180);
     const corridorPts: LatLng[] = [
-      { lat: Math.min(from.lat, to.lat) - padLat, lng: Math.min(from.lng, to.lng) - padLng },
-      { lat: Math.max(from.lat, to.lat) + padLat, lng: Math.max(from.lng, to.lng) + padLng },
+      { lat: Math.min(...points.map((p) => p.lat)) - padLat, lng: Math.min(...points.map((p) => p.lng)) - padLng },
+      { lat: Math.max(...points.map((p) => p.lat)) + padLat, lng: Math.max(...points.map((p) => p.lng)) + padLng },
     ];
-    const [routes, cells] = await Promise.all([planBikeRoutes(from, to), this.fetchCellsAlong(corridorPts)]);
+    const [routes, cells] = await Promise.all([planBikeRoutes(points), this.fetchCellsAlong(corridorPts)]);
     this.routeCells = cells;
 
-    const colony = await planColonyRoute(colonyPlan(from, to, cells));
+    // Scia della colonia tratto per tratto (A → tappe → B); dove non c'è scia si va su strada
+    const legs: ColonyLeg[] = [];
+    let anyTrail = false;
+    for (let i = 1; i < points.length; i++) {
+      const part = colonyPlan(points[i - 1], points[i], cells);
+      if (part.some((l) => l.kind === 'trail')) anyTrail = true;
+      legs.push(...(part.length ? part : [{ kind: 'road' as const, from: points[i - 1], to: points[i] }]));
+    }
+    const colony = anyTrail ? await planColonyRoute(legs) : null;
     if (colony) {
       const shortest = Math.min(...routes.map((r) => r.distanceM));
       // Una scia che allunga troppo non è una scorciatoia della colonia: non la si propone
@@ -1222,7 +1316,18 @@ export class AppController {
     const srv = this.myServerStats;
     body.innerHTML = `
       <div class="card">
-        <strong>Le tue statistiche</strong>
+        <div class="ride-row-head">
+          <strong>Classifica formiche cicliste</strong>
+          <div class="chip-row">
+            <button class="chip ${this.leaderboardPeriod === 'day' ? 'active' : ''}" data-period="day">Oggi</button>
+            <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Mese</button>
+            <button class="chip ${this.leaderboardPeriod === 'all' ? 'active' : ''}" data-period="all">Sempre</button>
+          </div>
+        </div>
+        <div id="leaderboard-box" class="hint">Caricamento…</div>
+      </div>
+      <div class="card">
+        <strong>Le statistiche di ${escapeHtml(this.identity.alias)}</strong>
         <div id="my-stats">${this.renderMyStats(srv)}</div>
         <div class="hint">Su questo dispositivo: ${mine.length} uscite, ${totKm.toFixed(1)} km, ${formatDuration(totSec)} in sella, ${pioneer} celle pioniere.</div>
       </div>
@@ -1230,22 +1335,12 @@ export class AppController {
         <strong>Traguardi</strong>
         <div class="badge-grid" id="achv-grid">${renderAchievements(this.rides, srv)}</div>
       </div>
-      <div class="card">
-        <div class="ride-row-head">
-          <strong>Classifica formiche cicliste</strong>
-          <div class="chip-row">
-            <button class="chip ${this.leaderboardPeriod === 'all' ? 'active' : ''}" data-period="all">Sempre</button>
-            <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Questo mese</button>
-          </div>
-        </div>
-        <div id="leaderboard-box" class="hint">Caricamento…</div>
-      </div>
       <p class="hint">In classifica sei <strong>${escapeHtml(this.identity.alias)}</strong>. Nome e dispositivi collegati si gestiscono dal <a href="#" id="lnk-profile">Profilo</a>.</p>
     `;
 
     body.querySelectorAll<HTMLButtonElement>('[data-period]').forEach((b) =>
       b.addEventListener('click', () => {
-        this.leaderboardPeriod = b.dataset.period as 'all' | 'month';
+        this.leaderboardPeriod = b.dataset.period as LeaderboardPeriod;
         this.renderSheetContent();
       })
     );
@@ -1598,7 +1693,7 @@ export class AppController {
 
       <div class="card">
         <strong>Contatto SOS (salvato solo in locale)</strong>
-        <p class="hint">Lə ciclistə subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
+        <p class="hint">Lɜ ciclistɜ subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
         <label class="field">
           <span>Nome</span>
           <input id="inp-sos-name" type="text" value="${escapeAttr(this.settings.emergencyLabel)}" />
@@ -1726,6 +1821,9 @@ export class AppController {
     document.getElementById('rec-dot')!.className = 'rec-dot is-weak';
     this.movingSec = 0;
     this.lastTelemetryMs = 0;
+    this.rideVias = this.selectedRoute
+      ? this.vias.map((v) => v.point).filter((p): p is LatLng => p !== null)
+      : [];
     document.getElementById('tel-avg')!.textContent = '—';
 
     this.rideStartedAt = resume?.startedAt ?? Date.now();
@@ -1801,7 +1899,7 @@ export class AppController {
     }
     this.stopArmedUntil = Date.now() + 3000;
     btn.classList.add('armed');
-    btn.textContent = 'Fine?';
+    btn.textContent = 'Fine';
     navigator.vibrate?.(60);
     window.setTimeout(() => {
       if (Date.now() >= this.stopArmedUntil) {
@@ -2048,7 +2146,7 @@ export class AppController {
   private async handleAutoReroute(from: LatLng, destination: LatLng): Promise<void> {
     this.toast('Fuori percorso: ricalcolo con BRouter...');
     try {
-      const routes = await this.planWithColony(from, destination);
+      const routes = await this.planWithColony([from, ...this.rideVias, destination]);
       const rerouted = rankRoutes(routes, this.routeCells, this.settings.alpha);
       if (rerouted.length > 0 && this.inRideMode) {
         this.selectedRoute = rerouted[0];
@@ -2135,7 +2233,9 @@ export class AppController {
 
 function renderLeaderboard(lb: Leaderboard): string {
   if (lb.riders.length === 0) {
-    return '<p class="hint">Ancora nessuna formica in classifica: deposita la prima uscita e apri la strada!</p>';
+    return lb.period.length === 10
+      ? '<p class="hint">Oggi nessuna formica ha ancora depositato feromoni: la prima uscita di oggi è la tua?</p>'
+      : '<p class="hint">Ancora nessuna formica in classifica: deposita la prima uscita e apri la strada!</p>';
   }
   const medals = ['🥇', '🥈', '🥉'];
   const podium = lb.riders
