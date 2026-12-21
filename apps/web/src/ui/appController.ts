@@ -146,6 +146,12 @@ export class AppController {
       this.settings.themeVersion = 2;
       await localStore.saveSettings(this.settings);
     }
+    // La guida vocale era accesa di default: ora è spenta e si accende dal pulsante in Pedala
+    if ((this.settings.voiceVersion ?? 0) < 1) {
+      this.settings.voiceEnabled = false;
+      this.settings.voiceVersion = 1;
+      await localStore.saveSettings(this.settings);
+    }
     this.identity = await loadOrCreateIdentity();
     this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
     this.drafts = await localStore.getAllPoiDrafts();
@@ -228,6 +234,7 @@ export class AppController {
     this.updateThemeButton();
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
     document.getElementById('btn-pause-ride')!.addEventListener('click', () => this.togglePause());
+    document.getElementById('btn-voice')!.addEventListener('click', () => void this.toggleVoice());
     document.getElementById('btn-stop-ride')!.addEventListener('click', () => this.handleStopTap());
 
     this.mapView.onMapClick = (pos) => {
@@ -1676,10 +1683,6 @@ export class AppController {
           <span>URL API (vuoto = solo su questo telefono)</span>
           <input id="inp-api" type="url" placeholder="https://cicloants-api.tuodominio.workers.dev" value="${escapeAttr(this.settings.apiBaseUrl)}" />
         </label>
-        <label class="field-inline">
-          <input id="inp-voice" type="checkbox" ${this.settings.voiceEnabled ? 'checked' : ''} style="width:auto" />
-          <span>Guida vocale di svolta (abbassa la radio mentre parla)</span>
-        </label>
         <label class="field">
           <span>Mappa</span>
           <select id="inp-theme">
@@ -1780,12 +1783,10 @@ export class AppController {
     document.getElementById('btn-save-settings')!.addEventListener('click', async () => {
       this.settings.endpointTrimMeters = Number((document.getElementById('inp-trim') as HTMLInputElement).value);
       this.settings.apiBaseUrl = (document.getElementById('inp-api') as HTMLInputElement).value.trim();
-      this.settings.voiceEnabled = (document.getElementById('inp-voice') as HTMLInputElement).checked;
       this.settings.emergencyLabel = (document.getElementById('inp-sos-name') as HTMLInputElement).value.trim();
       this.settings.emergencyPhone = (document.getElementById('inp-sos-phone') as HTMLInputElement).value.trim();
 
       await localStore.saveSettings(this.settings);
-      this.navigator.setVoiceEnabled(this.settings.voiceEnabled);
       this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
       this.updateSyncBadge();
       this.toast('Impostazioni salvate');
@@ -1816,6 +1817,9 @@ export class AppController {
 
     document.getElementById('nav-banner')!.classList.toggle('free-ride', !this.selectedRoute);
     document.getElementById('turn-row')!.classList.toggle('hidden', !this.selectedRoute);
+    // La guida vocale annuncia le svolte: serve solo con un percorso
+    document.getElementById('btn-voice')!.classList.toggle('hidden', !this.selectedRoute);
+    this.updateVoiceButton();
     document.getElementById('ride-title')!.textContent = this.selectedRoute ? ` · ${this.selectedRoute.label}` : ' · Uscita libera';
     document.getElementById('ride-status')!.textContent = 'GPS…';
     document.getElementById('rec-dot')!.className = 'rec-dot is-weak';
@@ -1875,6 +1879,31 @@ export class AppController {
       this.updatePauseButton(true);
       this.toast('In pausa: la traccia non viene registrata');
     }
+  }
+
+  /** Guida vocale di svolta: spenta di default, si accende dal pulsante con l'altoparlante. */
+  private async toggleVoice(): Promise<void> {
+    this.settings.voiceEnabled = !this.settings.voiceEnabled;
+    this.navigator.setVoiceEnabled(this.settings.voiceEnabled);
+    this.updateVoiceButton();
+    await localStore.saveSettings(this.settings);
+    if (this.settings.voiceEnabled) {
+      this.navigator.say('Guida vocale attiva');
+      this.toast('Guida vocale attiva: ti avviso prima delle svolte (la radio si abbassa mentre parlo).');
+    } else {
+      window.speechSynthesis?.cancel();
+      this.toast('Guida vocale spenta');
+    }
+  }
+
+  private updateVoiceButton(): void {
+    const btn = document.getElementById('btn-voice')!;
+    const on = this.settings.voiceEnabled;
+    btn.innerHTML = `<svg class="ico" width="22" height="22" aria-hidden="true"><use href="#i-${on ? 'volume' : 'volume-off'}"/></svg>`;
+    btn.title = on ? 'Spegni la guida vocale' : 'Accendi la guida vocale';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.classList.toggle('is-on', on);
   }
 
   private updatePauseButton(paused: boolean): void {

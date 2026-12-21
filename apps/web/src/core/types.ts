@@ -142,6 +142,8 @@ export interface AppSettings {
   themeOverride?: { theme: 'day' | 'night'; until: number };
   /** Versione delle regole del tema già applicate (migrazioni una tantum). */
   themeVersion?: number;
+  /** Migrazione una tantum: guida vocale spenta di default (build successive alla 30). */
+  voiceVersion?: number;
   /** Schermate di benvenuto già viste. */
   onboardingDone: boolean;
 }
@@ -154,7 +156,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   endpointTrimMeters: 300,
   emergencyPhone: '',
   emergencyLabel: 'Contatto di emergenza',
-  voiceEnabled: true,
+  voiceEnabled: false,
   radioVolume: 0.85,
   mapTheme: 'auto',
   onboardingDone: false,

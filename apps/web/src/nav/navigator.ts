@@ -41,7 +41,7 @@ export class RideNavigator {
   private lastPos: LatLng | null = null;
   private speedSamples: SpeedSample[] = [];
   private smoothKmh = 0;
-  private voiceEnabled = true;
+  private voiceEnabled = false;
   private offRouteSinceMs: number | null = null;
   private lastRerouteMs = 0;
 
@@ -282,9 +282,14 @@ export class RideNavigator {
     });
   }
 
+  /** Frase detta subito (es. conferma all'attivazione), se la guida vocale è accesa. */
+  say(text: string): void {
+    this.speak(text);
+  }
+
   private speak(text: string): void {
-    this.onSpeak?.(text);
     if (!this.voiceEnabled || !('speechSynthesis' in window)) return;
+    this.onSpeak?.(text); // abbassa la radio solo se si parla davvero
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);

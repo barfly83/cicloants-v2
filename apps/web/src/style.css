@@ -778,6 +778,7 @@ input:focus, select:focus, textarea:focus {
   cursor: pointer;
 }
 .btn-pause-ride.is-paused { background: var(--accent); color: #0f172a; }
+.btn-voice.is-on { background: var(--primary); color: #fff; }
 .btn-stop-ride.armed {
   background: #fff;
   color: var(--danger);
