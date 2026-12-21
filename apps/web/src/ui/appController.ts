@@ -103,7 +103,7 @@ export class AppController {
   private communityPois: CommunityPoi[] = [];
   private drafts: PoiDraft[] = [];
   private rides: RideRecord[] = [];
-  private leaderboardPeriod: LeaderboardPeriod = 'day';
+  private leaderboardPeriod: LeaderboardPeriod = 'all';
 
   // Registrazione in corso
   private rideStartedAt = 0;
@@ -1326,9 +1326,9 @@ export class AppController {
         <div class="ride-row-head">
           <strong>Classifica formiche cicliste</strong>
           <div class="chip-row">
-            <button class="chip ${this.leaderboardPeriod === 'day' ? 'active' : ''}" data-period="day">Oggi</button>
-            <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Mese</button>
             <button class="chip ${this.leaderboardPeriod === 'all' ? 'active' : ''}" data-period="all">Sempre</button>
+            <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Mese</button>
+            <button class="chip ${this.leaderboardPeriod === 'day' ? 'active' : ''}" data-period="day">Oggi</button>
           </div>
         </div>
         <div id="leaderboard-box" class="hint">Caricamento…</div>
