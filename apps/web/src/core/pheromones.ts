@@ -1,4 +1,4 @@
-import { cellToLatLng, cellToParent, getResolution, gridDisk, latLngToCell } from 'h3-js';
+import { cellToLatLng, cellToParent, getResolution, gridDisk, gridDiskDistances, latLngToCell } from 'h3-js';
 import { PHEROMONE_H3_RES } from './privacy';
 import { densify } from './track';
 import type { LatLng, PheromoneCell, PlannedRoute } from './types';
@@ -145,4 +145,50 @@ export function rankRoutes(
       return { ...route, pheromoneScore: pheroScore, combinedScore: combined };
     })
     .sort((a, b) => b.combinedScore - a.combinedScore);
+}
+
+export interface DisplayCell {
+  h3: string;
+  lat: number;
+  lng: number;
+  intensity: number;
+}
+
+/**
+ * Ammorbidisce la scia SOLO per il disegno (dati e percorsi non cambiano).
+ *
+ * Una strada dritta attraversa la griglia esagonale passando da una fila di celle all'altra: i
+ * centri risultano sfalsati di qualche metro e la scia sembra uno zigzag. In più celle vicine hanno
+ * pesi diversi (una presa in un passaggio sì e in uno no) e i colori vengono a macchie. Qui ogni
+ * cella prende la media pesata di posizione e intensità con le celle vicine (due anelli) che hanno
+ * feromoni. Misurato: lo sfalsamento su una strada dritta scende da 15–19 m a 1–4 m; in una svolta
+ * a 90° l'angolo si arrotonda di una decina di metri al vertice, come la traiettoria di una bici.
+ */
+/** Peso delle celle vicine nella media, per distanza in anelli: le più lontane contano meno (curve più fedeli). */
+const RING_WEIGHTS = [1, 1, 0.4];
+
+export function smoothDisplayCells(cells: DisplayCell[], passes = 2, ring = 2): DisplayCell[] {
+  let cur = cells;
+  for (let p = 0; p < passes; p++) {
+    const byH3 = new Map(cur.map((c) => [c.h3, c]));
+    cur = cur.map((c) => {
+      let lat = 0;
+      let lng = 0;
+      let intensity = 0;
+      let n = 0;
+      gridDiskDistances(c.h3, ring).forEach((cellsAtK, k) => {
+        const w = RING_WEIGHTS[k] ?? 0.25;
+        for (const h of cellsAtK) {
+          const o = byH3.get(h);
+          if (!o) continue;
+          lat += o.lat * w;
+          lng += o.lng * w;
+          intensity += o.intensity * w;
+          n += w;
+        }
+      });
+      return { h3: c.h3, lat: lat / n, lng: lng / n, intensity: intensity / n };
+    });
+  }
+  return cur;
 }

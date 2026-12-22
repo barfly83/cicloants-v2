@@ -480,3 +480,27 @@ test('classifica velocità: solo medie plausibili rispetto ai km delle celle', (
   // uscita troppo breve per una media sensata
   assert.equal(plausibleRideSpeedKmh(0.8, 900, 200), 0);
 });
+
+import { smoothDisplayCells } from '../apps/web/src/core/pheromones';
+test('disegno della scia: una strada dritta non fa più zigzag', () => {
+  // Linea est-ovest di 600 m: i centri delle celle oscillano tra due file della griglia
+  const seen = new Set<string>();
+  const cells = [];
+  for (let x = 0; x <= 600; x += 4) {
+    const h3 = llToCell(41.865, 12.48 + x / (111320 * 0.745), 12);
+    if (seen.has(h3)) continue;
+    seen.add(h3);
+    const [lat, lng] = cellToLatLng(h3);
+    cells.push({ h3, lat, lng, intensity: seen.size % 2 ? 0.2 : 0.8 });
+  }
+  const spread = (arr: { lat: number }[]) => {
+    const inner = arr.slice(3, -3).map((c) => c.lat * 111320);
+    return Math.max(...inner) - Math.min(...inner);
+  };
+  const out = smoothDisplayCells(cells);
+  assert.ok(spread(cells) > 4, `sfalsamento iniziale ${spread(cells).toFixed(1)} m`);
+  assert.ok(spread(out) < 4, `sfalsamento dopo ${spread(out).toFixed(1)} m`);
+  // colori: le intensità alternate 0.2/0.8 si avvicinano alla media
+  const inner = out.slice(3, -3).map((c) => c.intensity);
+  assert.ok(Math.max(...inner) - Math.min(...inner) < 0.25);
+});

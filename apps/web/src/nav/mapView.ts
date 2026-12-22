@@ -1,7 +1,13 @@
 import { cellToLatLng, getResolution } from 'h3-js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
+import {
+  decayedWeight,
+  intensityReference,
+  normalizeIntensity,
+  smoothDisplayCells,
+  type DisplayCell,
+} from '../core/pheromones';
 import { PHEROMONE_H3_RES } from '../core/privacy';
 import { haversineM, lerpAngleDeg } from '../core/geo';
 import type {
@@ -251,9 +257,9 @@ export class BikeMapView {
         layout: { 'circle-sort-key': ['get', 'intensity'] },
         paint: {
           'circle-color': colorRamp,
-          // Raggio ≈ 10.5 m al suolo, così celle vicine (centri a ~19 m) si sovrappongono in un nastro.
+          // Raggio ≈ 13 m al suolo, così celle vicine (centri a ~19 m, ammorbiditi) si fondono in un nastro.
           // MapLibre usa tile da 512 px: m/px = 78271 · cos(lat) / 2^zoom (≈ 0.89 m/px a z16, lat 42°).
-          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.8, 13, 2.8, 14, 4, 16, 11.8, 20, 189],
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.8, 13, 2.8, 14, 4.2, 16, 15, 20, 240],
           'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.55, 1, 0.9],
           'circle-blur': 0.25,
         },
@@ -429,6 +435,7 @@ export class BikeMapView {
     const reference = intensityReference(weights);
 
     const fine: GeoJSON.Feature[] = [];
+    const fineRaw: Array<DisplayCell & { props: Record<string, number> }> = [];
     const coarse: GeoJSON.Feature[] = [];
     cells.forEach((cell, i) => {
       try {
@@ -437,7 +444,7 @@ export class BikeMapView {
         const props = { intensity, weight: Math.round(w * 10) / 10, passes: cell.reportsCount };
         if (getResolution(cell.h3) >= PHEROMONE_H3_RES) {
           const [lat, lng] = cellToLatLng(cell.h3);
-          fine.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
+          fineRaw.push({ h3: cell.h3, lat, lng, intensity, props });
         } else {
           const [lat, lng] = cellToLatLng(cell.h3);
           coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
@@ -445,6 +452,16 @@ export class BikeMapView {
       } catch {
         // cella non valida: ignorata
       }
+    });
+
+    // Disegno ammorbidito: niente zigzag della griglia esagonale né colori a macchie
+    const smooth = smoothDisplayCells(fineRaw);
+    smooth.forEach((c, i) => {
+      fine.push({
+        type: 'Feature',
+        properties: { ...fineRaw[i].props, intensity: c.intensity },
+        geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
+      });
     });
 
     (this.map.getSource('pheromones-fine') as maplibregl.GeoJSONSource | undefined)?.setData({
