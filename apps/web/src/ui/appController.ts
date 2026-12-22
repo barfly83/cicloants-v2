@@ -81,7 +81,7 @@ const STATUS_LABELS: Record<RideRecord['status'], string> = {
 };
 
 /** Ogni quanto salvare la registrazione in corso (oltre che a pausa e passaggio in background). */
-const ACTIVE_RIDE_SAVE_MS = 5000;
+const ACTIVE_RIDE_SAVE_MS = 20_000;
 
 export class AppController {
   private mapView!: BikeMapView;
@@ -164,7 +164,9 @@ export class AppController {
     this.mapView = new BikeMapView(mapEl, this.resolveTheme());
     document.documentElement.classList.toggle('map-night', this.mapView.getTheme() === 'night');
     // Tema automatico: si ricontrolla ogni 5 minuti (alba/tramonto)
-    window.setInterval(() => this.applyTheme(), 5 * 60_000);
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible') this.applyTheme();
+    }, 5 * 60_000);
     this.mapView.setDraftPois(this.drafts);
 
     this.bindEvents();
@@ -227,9 +229,18 @@ export class AppController {
     });
     window.addEventListener('online', () => void this.checkConnection());
     window.addEventListener('offline', () => this.setConnState('down'));
-    window.setInterval(() => void this.checkConnection(), 2 * 60_000);
-    document.addEventListener('visibilitychange', () => {
+    window.setInterval(() => {
       if (document.visibilityState === 'visible') void this.checkConnection();
+    }, 2 * 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      void this.checkConnection();
+      this.applyTheme();
+      // A schermo spento la traccia non veniva ridisegnata: la si aggiorna subito
+      if (this.inRideMode) {
+        this.lastTrackDrawMs = Date.now();
+        this.mapView.setRecordedTrack(this.navigator.getTrack());
+      }
     });
     this.updateThemeButton();
     document.getElementById('btn-locate')!.addEventListener('click', () => this.locateOnce());
@@ -300,19 +311,26 @@ export class AppController {
 
     // ── Navigatore / registrazione ──
     this.navigator.onUpdate = (t) => {
-      this.mapView.updateBikePosition(t.position, t.headingDeg, t.speedKmh, this.inRideMode);
       // Tappa raggiunta (entro 60 m): non conta più nei ricalcoli
       if (this.rideVias.length && haversineM(t.position, this.rideVias[0]) < 60) this.rideVias.shift();
-      this.mapView.setRecordedTrack(t.trackPoints);
-
-      document.getElementById('tel-speed')!.textContent = String(Math.round(t.speedKmh));
-      document.getElementById('tel-done')!.textContent = formatKm(this.recordedM);
       // Media in movimento: conta solo il tempo in cui si pedala (> 3 km/h, non in pausa)
       const nowMs = Date.now();
       if (this.lastTelemetryMs && t.recording === 'on' && t.speedKmh > 3) {
         this.movingSec += Math.min(10, (nowMs - this.lastTelemetryMs) / 1000);
       }
       this.lastTelemetryMs = nowMs;
+      // A schermo spento (telefono in tasca) mappa e numeri non li vede nessunə: si risparmia batteria
+      if (document.visibilityState === 'hidden') return;
+
+      this.mapView.updateBikePosition(t.position, t.headingDeg, t.speedKmh, this.inRideMode);
+      // La traccia intera si ridisegna al massimo ogni 3 s (con uscite lunghe sono migliaia di punti)
+      if (nowMs - this.lastTrackDrawMs > 3000) {
+        this.lastTrackDrawMs = nowMs;
+        this.mapView.setRecordedTrack(t.trackPoints);
+      }
+
+      document.getElementById('tel-speed')!.textContent = String(Math.round(t.speedKmh));
+      document.getElementById('tel-done')!.textContent = formatKm(this.recordedM);
       document.getElementById('tel-avg')!.textContent =
         this.movingSec > 20 ? String(Math.round((this.recordedM / this.movingSec) * 3.6)) : '—';
       if (this.selectedRoute) {
@@ -1251,6 +1269,8 @@ export class AppController {
   }
 
   private lastRefusalCode: string | null = null;
+  private lastTrackDrawMs = 0;
+  private savedOnHide = false;
 
   private async processPendingUploads(verbose = false): Promise<void> {
     if (this.uploading) return;
@@ -1716,6 +1736,18 @@ export class AppController {
             : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android dalla pagina delle release su GitHub.'
         }</p>
         ${isNativeApp() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
+        ${
+          isNativeApp()
+            ? `<label class="field">
+          <span>Schermo in Pedala</span>
+          <select id="inp-screen">
+            <option value="auto" ${this.settings.screenOn !== 'always' ? 'selected' : ''}>Acceso solo navigando un percorso (consuma meno)</option>
+            <option value="always" ${this.settings.screenOn === 'always' ? 'selected' : ''}>Sempre acceso</option>
+          </select>
+        </label>
+        <p class="hint">Lo schermo acceso è la voce che consuma più batteria. Nelle uscite libere la registrazione continua anche a schermo spento: per vedere velocità e km basta riaccenderlo.</p>`
+            : ''
+        }
       </div>
 
       <div class="card">
@@ -1780,6 +1812,11 @@ export class AppController {
       document.getElementById('trim-val')!.textContent = `${(e.target as HTMLInputElement).value} m`;
     });
 
+    document.getElementById('inp-screen')?.addEventListener('change', (e) => {
+      this.settings.screenOn = (e.target as HTMLSelectElement).value === 'always' ? 'always' : 'auto';
+      void localStore.saveSettings(this.settings);
+      this.toast(this.settings.screenOn === 'always' ? 'In Pedala lo schermo resterà sempre acceso.' : 'In Pedala lo schermo resta acceso solo navigando un percorso.');
+    });
     document.getElementById('btn-save-settings')!.addEventListener('click', async () => {
       this.settings.endpointTrimMeters = Number((document.getElementById('inp-trim') as HTMLInputElement).value);
       this.settings.apiBaseUrl = (document.getElementById('inp-api') as HTMLInputElement).value.trim();
@@ -1845,7 +1882,12 @@ export class AppController {
 
     const here = this.navigator.getLastPosition();
     this.mapView.setMode('ride', here ?? undefined, this.navigator.getLastHeading());
-    void this.navigator.startGps(this.selectedRoute, resume?.points ?? [], resume?.paused ?? false);
+    void this.navigator.startGps(
+      this.selectedRoute,
+      resume?.points ?? [],
+      resume?.paused ?? false,
+      this.keepScreenOnInRide()
+    );
     this.toast(
       isNativeApp()
         ? 'Registrazione avviata: continua anche a schermo spento.'
@@ -1863,7 +1905,12 @@ export class AppController {
     const now = Date.now();
     const pausedChanged = paused !== this.lastPausedState;
     this.lastPausedState = paused;
-    if (forceSave || pausedChanged || document.visibilityState === 'hidden' || now - this.lastActiveSaveMs > ACTIVE_RIDE_SAVE_MS) {
+    // A schermo spento si salva subito una volta (l'app potrebbe venire chiusa dal sistema), poi a
+    // intervalli: prima si riscriveva tutta la traccia a ogni posizione GPS, cioè ogni secondo
+    const hidden = document.visibilityState === 'hidden';
+    const justHidden = hidden && !this.savedOnHide;
+    this.savedOnHide = hidden;
+    if (forceSave || pausedChanged || justHidden || now - this.lastActiveSaveMs > ACTIVE_RIDE_SAVE_MS) {
       this.lastActiveSaveMs = now;
       void localStore.saveActiveRide({ startedAt: this.rideStartedAt, points: track, paused });
     }
@@ -1879,6 +1926,16 @@ export class AppController {
       this.updatePauseButton(true);
       this.toast('In pausa: la traccia non viene registrata');
     }
+  }
+
+  /**
+   * Schermo acceso in Pedala. Nel browser serve sempre (a schermo spento il GPS si ferma); nell'app
+   * Android la registrazione va avanti anche a schermo spento, quindi lo si tiene acceso solo
+   * navigando un percorso (o se lo si chiede nel Profilo): è la voce che consuma più batteria.
+   */
+  private keepScreenOnInRide(): boolean {
+    if (!isNativeApp()) return true;
+    return this.settings.screenOn === 'always' || this.selectedRoute !== null;
   }
 
   /** Guida vocale di svolta: spenta di default, si accende dal pulsante con l'altoparlante. */

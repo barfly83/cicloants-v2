@@ -144,6 +144,8 @@ export interface AppSettings {
   themeVersion?: number;
   /** Migrazione una tantum: guida vocale spenta di default (build successive alla 30). */
   voiceVersion?: number;
+  /** Schermo in Pedala (app Android): 'auto' = acceso solo navigando un percorso; 'always' = sempre. */
+  screenOn?: 'auto' | 'always';
   /** Schermate di benvenuto già viste. */
   onboardingDone: boolean;
 }

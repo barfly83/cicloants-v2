@@ -57,3 +57,11 @@ cd apps/web && npx cap open android
 ## Avviso di aggiornamento
 
 All'apertura (e quando torna in primo piano, al massimo ogni 10 minuti) l'app legge dalla API di GitHub il titolo della release `dev`, che contiene `(build N)`. Se N è maggiore del `versionCode` installato, propone di scaricare il nuovo APK. Da **Profilo → App** si può controllare a mano. Il formato del titolo è fissato in `.github/workflows/ci-deploy.yml`: se cambia, l'avviso smette di funzionare.
+
+## Batteria
+
+- **Schermo**: è la voce che consuma di più. Nelle uscite libere l'app lo lascia spegnere (la registrazione continua lo stesso); lo tiene acceso solo quando navighi un percorso. Si può cambiare in Profilo → *Schermo in Pedala*.
+- **A schermo spento** l'app registra solo la traccia: mappa, numeri e controlli di rete si fermano e riprendono quando riaccendi lo schermo.
+- La traccia in corso viene salvata ogni 20 secondi e appena lo schermo si spegne, così un'eventuale chiusura forzata non fa perdere l'uscita.
+- Da fermi (semaforo) la mappa non si muove inseguendo il "tremolio" del GPS.
+- Il GPS resta comunque acceso per tutta l'uscita: è il prezzo della registrazione.

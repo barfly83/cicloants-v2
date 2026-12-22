@@ -31,6 +31,8 @@ export class RideNavigator {
   private stopWatching: StopWatching | null = null;
   private starting = false;
   private wakeLock: WakeLockSentinel | null = null;
+  /** Schermo tenuto acceso durante l'uscita (sempre nel browser, dove a schermo spento il GPS si ferma). */
+  private keepScreenOn = true;
   private route: PlannedRoute | null = null;
   private stepIdx = 0;
   private announcedStepIdx = -1;
@@ -88,7 +90,12 @@ export class RideNavigator {
    * Avvia GPS + registrazione. Con `resumeTrack` continua una registrazione interrotta:
    * il primo punto nuovo apre un tratto separato (non si inventa la strada fatta nel frattempo).
    */
-  async startGps(route: PlannedRoute | null, resumeTrack: TrackPoint[] = [], startPaused = false): Promise<void> {
+  async startGps(
+    route: PlannedRoute | null,
+    resumeTrack: TrackPoint[] = [],
+    startPaused = false,
+    keepScreenOn = true
+  ): Promise<void> {
     this.stop();
     this.route = route;
     this.stepIdx = 0;
@@ -102,7 +109,8 @@ export class RideNavigator {
     this.nextIsSegmentStart = this.track.length > 0;
 
     this.starting = true;
-    await this.acquireWakeLock();
+    this.keepScreenOn = keepScreenOn;
+    if (keepScreenOn) await this.acquireWakeLock();
     document.addEventListener('visibilitychange', this.onVisibilityChange);
 
     try {
@@ -174,7 +182,7 @@ export class RideNavigator {
 
   /** Il wake lock viene rilasciato dal sistema quando la pagina va in background: lo si richiede al ritorno. */
   private onVisibilityChange = (): void => {
-    if (document.visibilityState === 'visible' && this.stopWatching !== null) {
+    if (document.visibilityState === 'visible' && this.stopWatching !== null && this.keepScreenOn) {
       void this.acquireWakeLock();
     } else if (document.visibilityState === 'hidden') {
       this.onTrackChange?.(this.track.slice(), this.paused);

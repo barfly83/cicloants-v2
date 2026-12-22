@@ -3,7 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
 import { PHEROMONE_H3_RES } from '../core/privacy';
-import { lerpAngleDeg } from '../core/geo';
+import { haversineM, lerpAngleDeg } from '../core/geo';
 import type {
   CommunityPoi,
   LatLng,
@@ -65,6 +65,8 @@ export class BikeMapView {
   private startMarker: maplibregl.Marker | null = null;
   private endMarker: maplibregl.Marker | null = null;
   private viaMarkers: maplibregl.Marker[] = [];
+  /** Ultima posizione su cui si è centrata la camera in Pedala. */
+  private lastCamPos: LatLng | null = null;
   private pendingRoute: PlannedRoute | null = null;
   private pendingCells: PheromoneCell[] = [];
   private pendingTrack: TrackPoint[] = [];
@@ -308,6 +310,7 @@ export class BikeMapView {
 
   setMode(mode: MapMode, pos?: LatLng, headingDeg?: number): void {
     this.mode = mode;
+    this.lastCamPos = null;
     if (this.ready && this.map.getLayer('buildings-3d')) {
       this.map.setLayoutProperty('buildings-3d', 'visibility', mode === 'ride' ? 'visible' : 'none');
     }
@@ -342,6 +345,17 @@ export class BikeMapView {
 
     if (!follow) return;
     if (this.mode === 'ride') {
+      // Da fermi (semaforo) il GPS "trema" di qualche metro: non si rianima la mappa per niente
+      const last = this.lastCamPos;
+      if (
+        last &&
+        speedKmh < 3 &&
+        haversineM(last, pos) < 4 &&
+        Math.abs(((headingDeg - this.currentBearing + 540) % 360) - 180) < 10
+      ) {
+        return;
+      }
+      this.lastCamPos = pos;
       this.currentBearing = lerpAngleDeg(this.currentBearing, headingDeg, 0.25);
       // Zoom dinamico: più stretto a basse velocità / svolte, leggermente più ampio in velocità
       // (un gradino più vicino del primo tentativo: in sella si vedeva tutto troppo da lontano)
