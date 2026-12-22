@@ -395,7 +395,15 @@ export class AppController {
       const stations = await this.radio.searchStations(q);
       this.renderRadioStations(stations);
     });
+    document.getElementById('btn-radio-pill-stop')!.addEventListener('click', () => {
+      this.radio.pause();
+      this.toast('Radio fermata');
+    });
     this.radio.onStateChange = (state, station, err) => {
+      // Fuori da Pedala la radio accesa si vede (e si ferma) dalla barra in alto
+      const on = state === 'playing' || state === 'loading';
+      document.getElementById('radio-pill')!.classList.toggle('hidden', !on);
+      document.getElementById('radio-pill-name')!.textContent = station?.name || 'Radio';
       const nameEl = document.getElementById('radio-station-name')!;
       const statusEl = document.getElementById('radio-status')!;
       const toggleEl = document.getElementById('btn-radio-toggle')!;

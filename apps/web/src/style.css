@@ -111,6 +111,37 @@ html, body, #app {
   z-index: 10;
 }
 
+.top-left { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.radio-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(260px, 60vw);
+  background: var(--chrome);
+  color: var(--ink);
+  padding: 4px 4px 4px 12px;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  font-weight: 700;
+}
+.radio-pill .ico { width: 18px; height: 18px; color: var(--primary); flex-shrink: 0; }
+.radio-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radio-pill-stop {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  cursor: pointer;
+}
+.radio-pill.hidden { display: none; }
+
 .brand {
   pointer-events: auto;
   display: inline-flex;
