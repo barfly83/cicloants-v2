@@ -1294,7 +1294,11 @@ export class AppController {
           const chunk = r.pendingCells.slice(0, PHEROMONE_UPLOAD_CHUNK);
           let res: { accepted: number; pioneer: number };
           try {
-            res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0);
+            res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0, {
+              rideId: r.id,
+              movingSec: Math.round(r.movingTimeSec),
+              distanceM: Math.round(r.distanceM),
+            });
           } catch (err) {
             // Blocco rifiutato perché non sembra un percorso: non lo si riprova all'infinito
             if (err instanceof ServerRefusal && err.code === 'implausible') {
@@ -1352,7 +1356,7 @@ export class AppController {
     body.innerHTML = `
       <div class="card">
         <div class="ride-row-head">
-          <strong>Classifica formiche cicliste</strong>
+          <strong>Classifica CicloAnts</strong>
           <div class="chip-row">
             <button class="chip ${this.leaderboardPeriod === 'all' ? 'active' : ''}" data-period="all">Sempre</button>
             <button class="chip ${this.leaderboardPeriod === 'month' ? 'active' : ''}" data-period="month">Mese</button>
@@ -2364,12 +2368,46 @@ function renderLeaderboard(lb: Leaderboard): string {
     )
     .join('');
   return `
+    <h4 class="lb-title">Più km</h4>
     <div class="podium">${podium}</div>
     ${rest ? `<ol class="lb-list">${rest}</ol>` : ''}
     ${me}
     <details class="lb-details"><summary>Uscite e celle pioniere</summary>
       <table class="lb-table"><thead><tr><th>Formica</th><th>Uscite</th><th>Pioniere</th></tr></thead><tbody>${table}</tbody></table>
-    </details>`;
+    </details>
+    ${renderBoards(lb)}`;
+}
+
+/** Classifiche secondarie: pedalata più lunga, più veloce (media), più uscite. */
+function renderBoards(lb: Leaderboard): string {
+  if (!lb.boards) return '';
+  const medals = ['🥇', '🥈', '🥉'];
+  const block = (title: string, rows: Array<{ alias: string; value: number; isMe: boolean }>, fmt: (v: number) => string, empty: string) => `
+    <h4 class="lb-title">${title}</h4>
+    ${
+      rows.length
+        ? `<ol class="lb-list lb-board">${rows
+            .slice(0, 10)
+            .map(
+              (r, i) => `<li class="${r.isMe ? 'is-me' : ''}">
+          <span class="lb-rank">${medals[i] ?? i + 1}</span>
+          <span class="lb-name">${escapeHtml(r.alias)}</span>
+          <span class="lb-km">${fmt(r.value)}</span>
+        </li>`
+            )
+            .join('')}</ol>`
+        : `<p class="hint">${empty}</p>`
+    }`;
+  return [
+    block('Pedalata più lunga', lb.boards.longest, (v) => `${v.toFixed(1)} km`, 'Nessuna uscita in questo periodo.'),
+    block(
+      'Più veloce (velocità media)',
+      lb.boards.fastest,
+      (v) => `${v.toFixed(1)} km/h`,
+      'Nessuna media ancora: contano le uscite depositate da ora in poi, dal browser o dall’app Android (almeno 5 minuti in movimento).'
+    ),
+    block('Più uscite', lb.boards.rides, (v) => `${Math.round(v)} ${Math.round(v) === 1 ? 'uscita' : 'uscite'}`, 'Nessuna uscita in questo periodo.'),
+  ].join('');
 }
 
 interface Achievement {

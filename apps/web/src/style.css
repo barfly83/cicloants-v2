@@ -1310,3 +1310,8 @@ details.more > * + * { margin-top: 8px; }
 }
 .title-edit:hover { background: var(--soft); color: var(--primary-ink); }
 .title-edit .ico { width: 17px; height: 17px; }
+
+/* Classifiche: titoletti delle sezioni (Più km, Pedalata più lunga, …) */
+.lb-title { margin: 16px 0 6px; font-size: 13px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.lb-title:first-child { margin-top: 4px; }
+.lb-board .lb-rank { min-width: 26px; text-align: center; }

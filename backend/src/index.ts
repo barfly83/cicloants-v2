@@ -7,6 +7,7 @@ import {
 } from './auth';
 import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
+import { plausibleRideSpeedKmh } from './stats';
 import {
   DAILY_CELLS_GLOBAL,
   DAILY_CELLS_NEW_IDENTITY,
@@ -319,7 +320,14 @@ export default {
         const who = await identityStatus(env.DB, session.sub);
         if (!who || who.banned) return json({ error: BANNED_MSG, code: 'banned' }, env, 403);
 
-        const body = await readJson<{ cells?: unknown; quality?: unknown; chunkIndex?: unknown }>(request);
+        const body = await readJson<{
+          cells?: unknown;
+          quality?: unknown;
+          chunkIndex?: unknown;
+          rideId?: unknown;
+          movingSec?: unknown;
+          distanceM?: unknown;
+        }>(request);
         if (!body || !Array.isArray(body.cells)) {
           return json({ error: 'cells deve essere un array di indici H3' }, env, 400);
         }
@@ -443,10 +451,45 @@ export default {
 
         // Anti-abuso 3: registro dei depositi per 30 giorni (solo per poter annullare i feromoni
         // di un profilo bloccato); le righe più vecchie si cancellano qui.
+        // Per le classifiche "pedalata più lunga" e "più veloce": a quale uscita appartiene l'invio
+        // (codice casuale creato sul telefono) e, per la media, tempo in movimento e distanza.
+        const rideId = typeof body.rideId === 'string' && UUID_RE.test(body.rideId) ? body.rideId : null;
+        const movingSec = Number(body.movingSec);
+        const distanceM = Number(body.distanceM);
         await env.DB.prepare(
-          'INSERT INTO deposit_log (public_key_hash, created_at, quality, cells, pioneer) VALUES (?, ?, ?, ?, ?)'
+          `INSERT INTO deposit_log (public_key_hash, created_at, quality, cells, pioneer, ride_id, moving_sec, distance_m)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
         )
-          .bind(session.sub, now, quality, JSON.stringify(validCells), pioneer)
+          .bind(
+            session.sub,
+            now,
+            quality,
+            JSON.stringify(validCells),
+            pioneer,
+            rideId,
+            Number.isFinite(movingSec) && movingSec > 0 ? Math.min(movingSec, 86_400) : null,
+            Number.isFinite(distanceM) && distanceM > 0 ? Math.min(distanceM, 1_000_000) : null
+          )
+          .run();
+
+        // Uscita intera = tutti i suoi invii (un'uscita lunga arriva a blocchi)
+        let rideKm = validCells.length * KM_PER_CELL;
+        let rideSpeed = 0;
+        if (rideId) {
+          const ride = await env.DB.prepare(
+            `SELECT sum(json_array_length(cells)) AS cells, max(moving_sec) AS sec, max(distance_m) AS dist
+             FROM deposit_log WHERE public_key_hash = ? AND ride_id = ?`
+          )
+            .bind(session.sub, rideId)
+            .first<{ cells: number; sec: number | null; dist: number | null }>();
+          rideKm = (ride?.cells ?? validCells.length) * KM_PER_CELL;
+          rideSpeed = plausibleRideSpeedKmh(rideKm, ride?.dist ?? 0, ride?.sec ?? 0);
+        }
+        await env.DB.prepare(
+          `UPDATE rider_stats SET best_ride_km = max(best_ride_km, ?), best_speed_kmh = max(best_speed_kmh, ?)
+           WHERE public_key_hash = ? AND period IN ('all', ?, ?)`
+        )
+          .bind(rideKm, rideSpeed, session.sub, monthKey(now), dayKey(now))
           .run();
         await env.DB.prepare('DELETE FROM deposit_log WHERE created_at < ?')
           .bind(now - DEPOSIT_LOG_DAYS * 86_400_000)
@@ -487,11 +530,30 @@ export default {
           me = mine;
         }
 
+        // Altre classifiche dello stesso periodo: pedalata più lunga, più veloce, più uscite
+        const board = async (column: 'best_ride_km' | 'best_speed_kmh' | 'rides') => {
+          const r = await env.DB.prepare(
+            `SELECT s.public_key_hash AS id, COALESCE(i.alias, 'Formica') AS alias, round(s.${column}, 1) AS value
+             FROM rider_stats s LEFT JOIN anon_identities i ON i.public_key_hash = s.public_key_hash
+             WHERE s.period = ? AND i.banned_at IS NULL AND s.${column} > 0
+             ORDER BY s.${column} DESC LIMIT 10`
+          )
+            .bind(period)
+            .all<{ id: string; alias: string; value: number }>();
+          return (r.results || []).map(({ id, ...x }) => ({ ...x, isMe: session?.sub === id }));
+        };
+        const [longest, fastest, mostRides] = await Promise.all([
+          board('best_ride_km'),
+          board('best_speed_kmh'),
+          board('rides'),
+        ]);
+
         return json(
           {
             period,
             riders: (rows.results || []).map(({ id, ...r }) => ({ ...r, isMe: session?.sub === id })),
             me,
+            boards: { longest, fastest, rides: mostRides },
           },
           env
         );

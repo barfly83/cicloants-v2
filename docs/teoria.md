@@ -102,7 +102,7 @@ Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ po
 ## La mappa
 
 - **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa.
-- **Da lontano** le celle sono sommate in esagoni di circa 76 m, per vedere a colpo d'occhio le zone più battute.
+- **Da lontano** le celle diventano una sfumatura colorata: dice a colpo d'occhio dove si pedala di più, senza fingere di sapere su quale strada esatta. Avvicinandoti (zoom 13, un quartiere sullo schermo) compaiono le celle vere.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
 La scala dei feromoni è la stessa della prima versione:
@@ -145,7 +145,7 @@ Il contatto di emergenza è salvato **solo sul telefono**: il server non sa null
 - **Nessun account**: niente email, password o numero di telefono. La tua identità è una coppia di chiavi crittografiche (ECDSA P-256) generata sul telefono; la chiave privata non lascia mai il dispositivo. Puoi esportare un codice di recupero per cambiare telefono.
 - **La traccia completa resta sul telefono.** Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico): niente orari, niente velocità, niente sequenza del viaggio.
 - **I primi e gli ultimi 300 m vengono tagliati** prima del deposito (regolabile da 100 a 800 m nel Profilo), così casa e ufficio non compaiono.
-- Per la classifica il server conserva per ogni pseudonimo **solo dei totali** (km, uscite, celle, celle pioniere).
+- Per le classifiche il server conserva per ogni pseudonimo **solo dei totali e dei record** (km, uscite, celle, celle pioniere, pedalata più lunga, velocità media migliore). Per la velocità, insieme alle celle arrivano il **tempo in movimento** e la **distanza** dell'uscita misurati dal telefono, mai orari, ordine o velocità punto per punto. Una media non plausibile rispetto alle celle non viene contata.
 - **Registro dei depositi per 30 giorni**: per poter cancellare i feromoni finti di chi bara, il server ricorda per 30 giorni quali celle sono arrivate da quale profilo anonimo (solo le celle già tagliate, senza orari di passaggio né ordine). Dopo 30 giorni la riga viene cancellata e il deposito non è più collegabile a nessunə.
 - **Nessun indirizzo IP salvato.** Per limitare i profili usa e getta il server conta quanti profili nuovi e quante celle arrivano ogni giorno dalla stessa rete, usando un'impronta cifrata che cambia ogni giorno: non permette di risalire all'IP né di collegare giorni diversi, e si cancella dopo 48 ore.
 - Contatti SOS, bozze dei punti di interesse e storico delle uscite restano solo sul dispositivo.

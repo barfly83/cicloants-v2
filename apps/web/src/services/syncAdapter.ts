@@ -43,10 +43,26 @@ export interface LeaderboardRider {
   isMe: boolean;
 }
 
+/** Riga di una classifica secondaria: `value` è km, km/h o numero di uscite. */
+export interface BoardEntry {
+  alias: string;
+  value: number;
+  isMe: boolean;
+}
+
 export interface Leaderboard {
   period: string;
   riders: LeaderboardRider[];
   me: { km: number; rides: number; cells: number; pioneerCells: number; rank: number } | null;
+  /** Pedalata più lunga, più veloce (media), più uscite (server aggiornati). */
+  boards?: { longest: BoardEntry[]; fastest: BoardEntry[]; rides: BoardEntry[] };
+}
+
+/** Dati dell'uscita per le classifiche: codice casuale, tempo in movimento e distanza del telefono. */
+export interface RideMeta {
+  rideId: string;
+  movingSec: number;
+  distanceM: number;
 }
 
 export interface DepositResult {
@@ -77,7 +93,7 @@ export interface SyncAdapter {
    * Invia AL MASSIMO `PHEROMONE_UPLOAD_CHUNK` celle: per tracce lunghe chiamare a blocchi.
    * `chunkIndex` = 0 per il primo blocco di un'uscita (conta come una uscita in classifica).
    */
-  submitPheromoneCells(h3Cells: string[], quality?: number, chunkIndex?: number): Promise<DepositResult>;
+  submitPheromoneCells(h3Cells: string[], quality?: number, chunkIndex?: number, ride?: RideMeta): Promise<DepositResult>;
   fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard>;
   setAlias(alias: string): Promise<string>;
   fetchPois(bbox?: BBox): Promise<CommunityPoi[]>;
@@ -215,7 +231,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
     }
   }
 
-  async submitPheromoneCells(h3Cells: string[], quality = 1, chunkIndex = 0): Promise<DepositResult> {
+  async submitPheromoneCells(h3Cells: string[], quality = 1, chunkIndex = 0, ride?: RideMeta): Promise<DepositResult> {
     if (h3Cells.length > PHEROMONE_UPLOAD_CHUNK) {
       throw new Error(`Troppe celle in un solo invio (${h3Cells.length} > ${PHEROMONE_UPLOAD_CHUNK})`);
     }
@@ -226,7 +242,7 @@ export class CloudflareSyncAdapter implements SyncAdapter {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ cells: h3Cells, quality, chunkIndex }),
+      body: JSON.stringify({ cells: h3Cells, quality, chunkIndex, ...(ride ?? {}) }),
     });
     if (!res.ok) throw await refusal(res, 'Invio feromoni fallito');
     const data = (await res.json()) as DepositResult;

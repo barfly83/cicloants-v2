@@ -1,4 +1,4 @@
-import { cellToBoundary, cellToLatLng, getResolution } from 'h3-js';
+import { cellToLatLng, getResolution } from 'h3-js';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { decayedWeight, intensityReference, normalizeIntensity } from '../core/pheromones';
@@ -34,7 +34,7 @@ const STYLE_URLS: Record<MapTheme, string> = {
 const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
 
 /** Sopra questo zoom si mostrano le celle di dettaglio (res 12), sotto quelle aggregate (res 10). */
-export const FINE_PHEROMONE_MIN_ZOOM = 14.5;
+export const FINE_PHEROMONE_MIN_ZOOM = 13;
 
 /** Scala colori feromoni (stessa della v1): azzurro → verde → arancio → rosso. */
 export const PHEROMONE_COLOR_STOPS: Array<[number, string]> = [
@@ -137,9 +137,19 @@ export class BikeMapView {
     this.map.on('moveend', () => this.emitBounds());
   }
 
-  /** Primo livello di etichette dello stile: i nostri livelli vanno sotto, così i nomi delle vie restano leggibili. */
+  /**
+   * Dove inserire i nostri livelli: sopra tutte le strade e sotto le etichette, così i nomi delle vie
+   * restano leggibili. Non basta "il primo livello di etichette": nello stile scuro i nomi dei corsi
+   * d'acqua vengono prima delle strade, e i feromoni finivano coperti dalle carreggiate.
+   */
   private firstSymbolLayerId(): string | undefined {
-    return this.map.getStyle().layers?.find((l) => l.type === 'symbol')?.id;
+    const layers = this.map.getStyle().layers ?? [];
+    let lastRoad = -1;
+    layers.forEach((l, i) => {
+      const sl = (l as { 'source-layer'?: string })['source-layer'];
+      if (l.type !== 'symbol' && (sl === 'transportation' || sl === 'aeroway' || sl === 'building')) lastRoad = i;
+    });
+    return layers.slice(lastRoad + 1).find((l) => l.type === 'symbol')?.id;
   }
 
   private setupLayers(): void {
@@ -195,20 +205,33 @@ export class BikeMapView {
       );
     }
 
-    // Feromoni aggregati (vista da lontano): esagoni H3 res 10
+    // Feromoni aggregati (vista da lontano, sotto zoom 13): sfumatura senza bordi. Gli esagoni pieni
+    // da ~150 m facevano sembrare battuta un'intera zona quando le bici passano su una o due strade:
+    // la sfumatura dice solo "qui si pedala tanto", senza fingere una precisione che non c'è.
     this.map.addSource('pheromones-coarse', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
     });
     this.map.addLayer(
       {
-        // Vista da lontano: celle da ~70 m come esagoni pieni (scelta di stile: più "dato" che "sentiero")
-        id: 'pheromones-coarse-fill',
-        type: 'fill',
+        id: 'pheromones-coarse-heat',
+        type: 'heatmap',
         source: 'pheromones-coarse',
         paint: {
-          'fill-color': colorRamp,
-          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.25, 1, 0.6],
+          'heatmap-weight': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.25, 1, 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 9, 0.8, 13, 1.4],
+          'heatmap-radius': ['interpolate', ['exponential', 1.6], ['zoom'], 9, 5, 11, 12, 13, 28],
+          'heatmap-color': [
+            'interpolate',
+            ['linear'],
+            ['heatmap-density'],
+            0, 'rgba(56,189,248,0)',
+            0.08, 'rgba(56,189,248,0.45)',
+            0.35, PHEROMONE_COLOR_STOPS[1][1],
+            0.65, PHEROMONE_COLOR_STOPS[2][1],
+            1, PHEROMONE_COLOR_STOPS[3][1],
+          ],
+          'heatmap-opacity': 0.75,
         },
       },
       beforeId
@@ -230,7 +253,7 @@ export class BikeMapView {
           'circle-color': colorRamp,
           // Raggio ≈ 10.5 m al suolo, così celle vicine (centri a ~19 m) si sovrappongono in un nastro.
           // MapLibre usa tile da 512 px: m/px = 78271 · cos(lat) / 2^zoom (≈ 0.89 m/px a z16, lat 42°).
-          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.2, 13, 1.5, 16, 11.8, 20, 189],
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.8, 13, 2.8, 14, 4, 16, 11.8, 20, 189],
           'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.55, 1, 0.9],
           'circle-blur': 0.25,
         },
@@ -416,9 +439,8 @@ export class BikeMapView {
           const [lat, lng] = cellToLatLng(cell.h3);
           fine.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
         } else {
-          const ring = cellToBoundary(cell.h3, true); // [lng, lat][]
-          ring.push(ring[0]);
-          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [ring] } });
+          const [lat, lng] = cellToLatLng(cell.h3);
+          coarse.push({ type: 'Feature', properties: props, geometry: { type: 'Point', coordinates: [lng, lat] } });
         }
       } catch {
         // cella non valida: ignorata

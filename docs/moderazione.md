@@ -19,7 +19,7 @@ L'app non perde nulla quando un tetto viene superato: le celle restano "in attes
 ### Privacy delle difese
 
 - **Nessun IP salvato.** Il "tetto per rete" usa un'impronta `SHA-256(segreto | giorno | rete)` troncata: cambia ogni giorno, non permette di risalire all'IP e vive solo nei contatori di `rate_limits`, che si cancellano dopo 48 ore. Per IPv6 si considera la rete /64.
-- **Registro dei depositi** (`deposit_log`): per 30 giorni il server ricorda quali celle sono arrivate da quale profilo anonimo (le celle già tagliate, senza ordine né orari di passaggio), così da poter annullare i feromoni di un profilo sospeso. Le righe più vecchie di 30 giorni si cancellano a ogni nuovo deposito.
+- **Registro dei depositi** (`deposit_log`): per 30 giorni il server ricorda quali celle sono arrivate da quale profilo anonimo (le celle già tagliate, senza ordine né orari di passaggio), così da poter annullare i feromoni di un profilo sospeso. Ogni riga porta anche il codice casuale dell'uscita, il tempo in movimento e la distanza, che servono alle classifiche "pedalata più lunga" e "più veloce". Le righe più vecchie di 30 giorni si cancellano a ogni nuovo deposito.
 
 ## Moderazione a mano
 

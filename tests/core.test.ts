@@ -468,3 +468,15 @@ test('colonyPlan: la scia che gira attorno a una piazza resta una sola scia, sen
   const trails = legs.filter((l) => l.kind === 'trail');
   assert.equal(trails.length, 1, `tratti: ${legs.map((l) => l.kind).join(',')}`);
 });
+
+import { plausibleRideSpeedKmh } from '../backend/src/stats';
+test('classifica velocità: solo medie plausibili rispetto ai km delle celle', () => {
+  // 12 km in 40 minuti, celle per 11.3 km (taglio di inizio e fine): 18 km/h
+  assert.equal(plausibleRideSpeedKmh(11.3, 12_000, 2400), 18);
+  // tempo inventato (12 km in 6 minuti = 120 km/h): scartata
+  assert.equal(plausibleRideSpeedKmh(11.3, 12_000, 360), 0);
+  // distanza dichiarata molto più lunga delle celle: scartata
+  assert.equal(plausibleRideSpeedKmh(3, 30_000, 3600), 0);
+  // uscita troppo breve per una media sensata
+  assert.equal(plausibleRideSpeedKmh(0.8, 900, 200), 0);
+});
