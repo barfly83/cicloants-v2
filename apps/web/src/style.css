@@ -1196,8 +1196,6 @@ details.more > * + * { margin-top: 8px; }
 .map-night .legend-cycleway { box-shadow: 0 0 0 1.5px #0f172a; }
 .map-night .maplibregl-popup-content { background: var(--surface); color: var(--ink); }
 .map-night .maplibregl-popup-tip { border-top-color: var(--surface); border-bottom-color: var(--surface); }
-.map-night .maplibregl-ctrl-attrib { background: rgba(15, 23, 42, 0.7); color: var(--muted); }
-.map-night .maplibregl-ctrl-attrib a { color: var(--muted); }
 
 /* ── v2.4: schermata Pedala ───────────────────────────────────────── */
 
@@ -1377,6 +1375,11 @@ details.more > * + * { margin-top: 8px; }
 .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 136px); }
 #app.in-ride .maplibregl-ctrl-bottom-right { bottom: var(--ride-panel-h, 220px); }
 .maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 10px 4px 0; }
+/* Mappa scura: sfondo scuro e testo chiaro (le regole di MapLibre lasciavano lo sfondo bianco con i link grigio chiaro) */
+.map-night .maplibregl-map .maplibregl-ctrl.maplibregl-ctrl-attrib,
+.map-night .maplibregl-map .maplibregl-ctrl-attrib.maplibregl-compact { background: rgba(15, 23, 42, 0.92); color: #e2e8f0; }
+.map-night .maplibregl-map .maplibregl-ctrl-attrib a { color: #f1f5f9; }
+.map-night .maplibregl-map .maplibregl-ctrl-attrib-button { filter: invert(1); background-color: transparent; }
 
 /* Avviso contromano nella scheda del percorso della colonia */
 .route-warn {
