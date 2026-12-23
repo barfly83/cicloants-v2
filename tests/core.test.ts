@@ -586,3 +586,22 @@ test('riquadri: ogni cella dentro la zona cade in uno dei riquadri elencati', ()
   // Zona enorme: rifiutata invece di elencare migliaia di riquadri
   assert.equal(tilesInBBox({ s: 30, w: 0, n: 50, e: 20 }, FINE_TILE_PER_DEG), null);
 });
+
+// ── Avviso contromano ──
+import { contraflowMeters } from '../apps/web/src/core/contraflow';
+
+test('contromano: conta i metri contro il senso unico, non quelli nel verso giusto o di traverso', () => {
+  // Senso unico verso est, lungo ~830 m
+  const way = { pts: [{ lat: 41.89, lng: 12.49 }, { lat: 41.89, lng: 12.50 }] };
+  const east = [{ lat: 41.89003, lng: 12.492 }, { lat: 41.89003, lng: 12.498 }]; // ~500 m, 3 m di lato
+  const west = east.slice().reverse();
+  assert.equal(contraflowMeters([east], [way]), 0);
+  const m = contraflowMeters([west], [way]);
+  assert.ok(m > 450 && m < 520, `metri: ${m}`);
+  // Una via parallela a 40 m non conta
+  const parallel = west.map((p) => ({ lat: p.lat + 0.00036, lng: p.lng }));
+  assert.equal(contraflowMeters([parallel], [way]), 0);
+  // Attraversare la strada non è contromano
+  const across = [{ lat: 41.8895, lng: 12.495 }, { lat: 41.8905, lng: 12.495 }];
+  assert.equal(contraflowMeters([across], [way]), 0);
+});

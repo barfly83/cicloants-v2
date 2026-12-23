@@ -65,8 +65,8 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
   - da vicino, puntini colorati (celle da 11 m) lungo i passaggi reali, con la punta nel verso di percorrenza dove la cella è pedalata in un solo verso;
   - da lontano e all'apertura di Pianifica, esagoni aggregati (lato ~76 m); dallo zoom 15,5 le celle vere;
   - in viola, le **piste ciclabili ufficiali** di OpenStreetMap;
-  - scala colori logaritmica e relativa alla zona visibile (azzurro → verde → arancio → rosso).
-- **Pianifica**: percorsi BRouter (sicuro / equilibrato / veloce) ordinati per distanza e feromoni, tappe intermedie, guida vocale (spenta di default, si accende dal pulsante 🔈 in Pedala), ricalcolo se esci dal percorso, export GPX.
+  - scala colori logaritmica e relativa alla zona visibile (azzurro → giallo → arancio → rosso, leggibile anche con daltonismo rosso-verde).
+- **Pianifica**: percorsi BRouter (sicuro / equilibrato / veloce) ordinati per distanza e feromoni, avviso se la scia della colonia va contro un senso unico di OpenStreetMap, tappe intermedie, guida vocale (spenta di default, si accende dal pulsante 🔈 in Pedala), ricalcolo se esci dal percorso, export GPX.
 - **Uscite**: uscite da decidere, coda di invio, punti segnalati al volo da completare, storico, import ed export GPX.
 - **Formicaio** (separato dalle funzioni di guida): statistiche personali e classifica anonima delle formiche cicliste (km, uscite, celle pioniere; totale e del mese). I km li calcola il server dalle celle, non si dichiarano.
 - **SOS**: pressione prolungata per 1,5 s. Mostra posizione e Plus Code anche offline, chiamata al 112, SMS con la posizione a un contatto di fiducia, sirena e flash. Il perché è spiegato in [docs/teoria.md](docs/teoria.md#il-tasto-sos-perché-cè).

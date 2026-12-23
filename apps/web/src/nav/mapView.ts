@@ -44,12 +44,16 @@ const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
 /** Sotto questo zoom esagoni aggregati, da qui in su le celle vere: Pianifica si apre a zoom 15 (o 14), con gli esagoni. */
 export const FINE_PHEROMONE_MIN_ZOOM = 15.5;
 
-/** Scala colori feromoni (stessa della v1): azzurro → verde → arancio → rosso. */
+/**
+ * Scala colori feromoni: azzurro → giallo → arancio → rosso. Senza verde, così si legge anche con
+ * daltonismo rosso-verde: l'azzurro resta di una tinta a sé, e giallo → arancio → rosso diventano
+ * via via più scuri.
+ */
 export const PHEROMONE_COLOR_STOPS: Array<[number, string]> = [
   [0.0, '#38bdf8'],
-  [0.35, '#10b981'],
-  [0.7, '#f59e0b'],
-  [1.0, '#ef4444'],
+  [0.35, '#eab308'],
+  [0.7, '#f97316'],
+  [1.0, '#dc2626'],
 ];
 /** Colore delle piste ciclabili ufficiali (OSM): viola, distinto dalla scala feromoni. */
 export const CYCLEWAY_COLOR = '#7c3aed';
@@ -280,7 +284,8 @@ export class BikeMapView {
         source: 'pheromones-coarse',
         paint: {
           'fill-color': colorRamp,
-          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.35, 1, 0.7],
+          // Riempimento leggero e bordo colorato: le strade e i nomi sotto restano leggibili
+          'fill-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.12, 1, 0.3],
         },
       },
       beforeId
@@ -290,7 +295,7 @@ export class BikeMapView {
         id: 'pheromones-coarse-line',
         type: 'line',
         source: 'pheromones-coarse',
-        paint: { 'line-color': colorRamp, 'line-width': 0.8, 'line-opacity': 0.9 },
+        paint: { 'line-color': colorRamp, 'line-width': 1.6, 'line-opacity': 0.95 },
       },
       beforeId
     );

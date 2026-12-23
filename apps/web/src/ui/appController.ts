@@ -36,6 +36,8 @@ import {
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
 import { planBikeRoutes, planColonyRoute, searchPlace } from '../services/routing';
+import { contraflowMeters } from '../core/contraflow';
+import { fetchOnewaysAlong } from '../services/oneway';
 import { colonyPlan, type ColonyLeg } from '../core/corridor';
 import {
   PHEROMONE_UPLOAD_CHUNK,
@@ -128,6 +130,8 @@ export class AppController {
   private pickingEndpoint: 'start' | 'end' | number = 'start';
   /** Tappe intermedie tra A e B, nell'ordine. */
   private vias: Array<{ point: LatLng | null; label: string }> = [];
+  /** Pianifica si apre ridotto (A, B, Calcola) e si allarga al primo tocco su un campo. */
+  private planExpanded = false;
   /** Tappe non ancora raggiunte durante la navigazione (per i ricalcoli fuori percorso). */
   private rideVias: LatLng[] = [];
   private repositioningDraftId: string | null = null;
@@ -150,6 +154,11 @@ export class AppController {
     if ((this.settings.voiceVersion ?? 0) < 1) {
       this.settings.voiceEnabled = false;
       this.settings.voiceVersion = 1;
+      await localStore.saveSettings(this.settings);
+    }
+    // Chi ha già visto il benvenuto lungo (con profilo, mappa e SOS) non rivede quelle spiegazioni
+    if (this.settings.onboardingDone && !this.settings.tipsSeen) {
+      this.settings.tipsSeen = ['profile', 'map', 'sos'];
       await localStore.saveSettings(this.settings);
     }
     this.identity = await loadOrCreateIdentity();
@@ -194,6 +203,14 @@ export class AppController {
     }
     void this.processPendingUploads();
     window.addEventListener('online', () => void this.processPendingUploads());
+    // I crediti della mappa stanno sopra il pannello di Pedala, qualunque sia la sua altezza
+    const rideControls = document.getElementById('ride-controls');
+    if (rideControls && 'ResizeObserver' in window) {
+      new ResizeObserver(() => {
+        const top = rideControls.getBoundingClientRect().top;
+        if (top > 0) document.documentElement.style.setProperty('--ride-panel-h', `${Math.round(window.innerHeight - top + 8)}px`);
+      }).observe(rideControls);
+    }
   }
 
   // ───────────────────────────── Eventi ─────────────────────────────
@@ -478,6 +495,7 @@ export class AppController {
 
   private openSheet(tab: Tab): void {
     this.activeTab = tab;
+    if (tab === 'profile') this.showTipOnce('profile');
     document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
@@ -676,30 +694,31 @@ export class AppController {
       </div>`
       )
       .join('');
-    body.innerHTML = `
+    body.innerHTML = `<div id="plan-wrap" class="plan-wrap">
       <div class="field">
         <span>Partenza (A)</span>
         <div class="search-row">
-          <input id="inp-start" type="search" enterkeyhint="search" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.startLabel)}" />
-          <button id="btn-here-start" class="btn-secondary" title="Usa la mia posizione">📍</button>
+          <input id="inp-start" type="search" enterkeyhint="search" placeholder="Indirizzo o tocca la mappa" value="${escapeAttr(this.startLabel)}" />
           <button id="btn-search-start" class="btn-secondary">Cerca</button>
         </div>
         <div id="sug-start" class="suggest-list hidden"></div>
+        <button id="btn-here-start" class="btn-link here-link">📍 Usa la mia posizione</button>
       </div>
       ${viaRows}
       <div class="field">
         <span>Destinazione (B)</span>
         <div class="search-row">
-          <input id="inp-end" type="search" enterkeyhint="search" placeholder="Cerca indirizzo o tocca mappa" value="${escapeAttr(this.endLabel)}" />
+          <input id="inp-end" type="search" enterkeyhint="search" placeholder="Indirizzo o tocca la mappa" value="${escapeAttr(this.endLabel)}" />
           <button id="btn-search-end" class="btn-secondary">Cerca</button>
         </div>
         <div id="sug-end" class="suggest-list hidden"></div>
       </div>
-      <div class="btn-row plan-tools">
+      <button id="btn-plan-more" class="btn-link plan-more">＋ Tappe, inverti A e B, peso feromoni</button>
+      <div class="btn-row plan-tools plan-extra">
         <button id="btn-swap" class="btn-secondary" title="Inverti partenza e destinazione">⇅ Inverti A e B</button>
         <button id="btn-add-via" class="btn-secondary" ${this.vias.length >= MAX_VIAS ? 'disabled' : ''}>＋ Tappa</button>
       </div>
-      <label class="field-inline">
+      <label class="field-inline plan-extra">
         <span>Peso feromoni</span>
         <input id="inp-alpha" type="range" min="0" max="1" step="0.05" value="${this.settings.alpha}" />
         <strong id="alpha-val">${Math.round(this.settings.alpha * 100)}%</strong>
@@ -708,8 +727,18 @@ export class AppController {
         <button id="btn-calc-route" class="btn-primary">Calcola percorso</button>
       </div>
       <div id="routes-list"></div>
-      <p class="hint">Tocca la mappa per impostare A → B, oppure premi <strong>Pedala</strong> per registrare un'uscita libera: è così che si costruisce la mappa dei feromoni.</p>
-    `;
+      <p class="hint plan-extra">Tocca la mappa per impostare A → B, oppure premi <strong>Pedala</strong> per registrare un'uscita libera: è così che si costruisce la mappa dei feromoni.</p>
+    </div>`;
+
+    // Ridotto all'apertura: la mappa resta visibile; si allarga toccando un campo o "Altre opzioni"
+    const wrap = document.getElementById('plan-wrap')!;
+    const expand = () => {
+      this.planExpanded = true;
+      wrap.classList.remove('plan-compact');
+    };
+    wrap.classList.toggle('plan-compact', !this.planExpanded && this.vias.length === 0 && this.routes.length === 0);
+    wrap.addEventListener('focusin', expand);
+    document.getElementById('btn-plan-more')!.addEventListener('click', expand);
 
     const bindGeocode = (key: string, onPick: (r: { lat: number; lng: number; label: string }) => void) => {
       const inp = document.getElementById(`inp-${key}`) as HTMLInputElement;
@@ -856,6 +885,11 @@ export class AppController {
             ? `<div class="hint">${formatDistance(r.trailM)} sulle tracce della colonia, così come sono state pedalate: possono includere contromano, marciapiedi o passaggi che le mappe non conoscono. Valuta tu la strada.</div>`
             : ''
         }
+        ${
+          (r.contraflowM ?? 0) >= 30
+            ? `<div class="route-warn">⚠️ Circa ${formatDistance(Math.round(r.contraflowM! / 10) * 10)} contromano rispetto ai sensi unici di OpenStreetMap. Valuta tu se farli.</div>`
+            : ''
+        }
         <div class="btn-row">
           <button class="btn-secondary" data-select="${r.id}">Vedi</button>
           <button class="btn-secondary" data-gpx="${r.id}">GPX</button>
@@ -910,11 +944,28 @@ export class AppController {
       this.mapView.setRoute(this.selectedRoute);
       this.mapView.fitRoute(this.selectedRoute);
       this.renderRoutesList();
+      void this.checkContraflow();
     } catch (err) {
       this.toast(err instanceof Error ? err.message : 'Errore nel calcolo del percorso');
     } finally {
       this.calculating = false;
       this.updateCalcButton();
+    }
+  }
+
+  /** Scia della colonia: quanti metri vanno contro un senso unico di OpenStreetMap (lo si dice, non si vieta). */
+  private async checkContraflow(): Promise<void> {
+    const colony = this.routes.find((r) => r.trailParts?.length);
+    if (!colony) return;
+    try {
+      const ways = await fetchOnewaysAlong(colony.trailParts!);
+      colony.contraflowM = contraflowMeters(colony.trailParts!, ways);
+      if (new URLSearchParams(location.search).has('debug')) {
+        (window as unknown as Record<string, unknown>).__cicloContraflow = { ways: ways.length, meters: colony.contraflowM };
+      }
+      if (this.routes.includes(colony) && this.activeTab === 'plan') this.renderRoutesList();
+    } catch {
+      // Servizio non raggiungibile: resta l'avviso generico sulla scia
     }
   }
 
@@ -955,6 +1006,7 @@ export class AppController {
     }
     const colony = anyTrail ? await planColonyRoute(legs) : null;
     if (colony) {
+      colony.trailParts = legs.flatMap((l) => (l.kind === 'trail' ? [l.points] : []));
       const shortest = Math.min(...routes.map((r) => r.distanceM));
       // Una scia che allunga troppo non è una scorciatoia della colonia: non la si propone
       if (colony.distanceM <= shortest * 1.6 + 500) routes.push(colony);
@@ -992,6 +1044,7 @@ export class AppController {
       return;
     }
     const res: PheromoneResolution = vp.zoom >= FINE_PHEROMONE_MIN_ZOOM ? PHEROMONE_H3_RES : PHEROMONE_COARSE_RES;
+    if (res === PHEROMONE_H3_RES && !this.inRideMode) this.showTipOnce('map');
     const last = this.lastPheroFetch;
     const fresh = last && Date.now() - last.at < 120_000;
     if (!force && fresh && last.res === res && bboxContains(last.bbox, vp)) return;
@@ -1060,14 +1113,16 @@ export class AppController {
     }
     for (const r of history.slice(0, 60)) body.appendChild(this.rideHistoryRow(r));
 
+    // Import GPX in fondo e discreto: serve a chi registra anche con un ciclocomputer
     const imp = document.createElement('div');
-    imp.className = 'card';
+    imp.className = 'gpx-import';
     imp.innerHTML = `
-      <label class="field">
-        <span>Importa una traccia GPX (es. dal ciclocomputer)</span>
-        <input id="inp-gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" />
-      </label>`;
-    imp.querySelector('#inp-gpx-file')!.addEventListener('change', (e) => void this.importGpx(e.target as HTMLInputElement));
+      <span class="hint">Hai registrato con un ciclocomputer o un'altra app?</span>
+      <button id="btn-gpx-import" class="btn-secondary">Importa GPX</button>
+      <input id="inp-gpx-file" type="file" accept=".gpx,application/gpx+xml,text/xml" hidden />`;
+    const file = imp.querySelector('#inp-gpx-file') as HTMLInputElement;
+    imp.querySelector('#btn-gpx-import')!.addEventListener('click', () => file.click());
+    file.addEventListener('change', () => void this.importGpx(file));
     body.appendChild(imp);
   }
 
@@ -1597,6 +1652,36 @@ export class AppController {
     return card;
   }
 
+  /**
+   * Spiegazioni brevi mostrate una sola volta, la prima volta che servono (invece di un benvenuto
+   * lungo): profilo all'apertura di Profilo, mappa quando compaiono le celle vere, SOS alla prima uscita.
+   */
+  private showTipOnce(key: 'profile' | 'map' | 'sos'): void {
+    if (!this.settings.onboardingDone || this.settings.tipsSeen?.includes(key)) return;
+    if (!document.getElementById('modal')!.classList.contains('hidden')) return; // si riproverà
+    const tips: Record<typeof key, string> = {
+      profile: `
+        <div class="onboarding-art">🙂</div>
+        <h2>Il tuo profilo</h2>
+        <p>Qui scegli il nome che compare in classifica, salvi il backup e porti il profilo su altri dispositivi con un QR.</p>
+        <p class="hint">Il nome lo decidi tu: nessun dato personale.</p>`,
+      map: `
+        <div class="onboarding-art"><span class="legend-ramp legend-ramp-big"></span></div>
+        <h2>Come leggere la mappa</h2>
+        <p>Più ciclistɜ passano da una strada, più si colora: da <span class="c-blue">azzurro</span> a <span class="c-red">rosso</span>. In <span class="c-violet">viola</span> le piste ciclabili ufficiali.</p>
+        <p class="hint">Le gocce con la punta indicano il verso in cui una strada è stata pedalata; i pallini tondi, i due sensi.</p>`,
+      sos: `
+        <div class="onboarding-art"><span class="onb-sos">SOS</span></div>
+        <h2>Il tasto SOS</h2>
+        <p>In strada lɜ ciclistɜ subiscono spesso soprusi, e chi fa sport all'aperto, soprattutto le donne, rischia molestie e aggressioni. Qui in Pedala il tasto SOS è sempre a portata di pollice.</p>
+        <p class="hint">Tienilo premuto 1,5 secondi: posizione anche senza rete, 112, SMS alla persona di fiducia scelta nel Profilo, sirena. Non parte niente da solo.</p>`,
+    };
+    this.settings.tipsSeen = [...(this.settings.tipsSeen ?? []), key];
+    void localStore.saveSettings(this.settings);
+    const card = this.openModal(`${tips[key]}<div class="btn-row"><button id="btn-tip-ok" class="btn-primary">Capito</button></div>`);
+    card.querySelector('#btn-tip-ok')!.addEventListener('click', () => this.closeModal());
+  }
+
   private closeModal(): void {
     document.getElementById('modal')!.classList.add('hidden');
     document.getElementById('modal-card')!.innerHTML = '';
@@ -1760,12 +1845,22 @@ export class AppController {
           <input id="inp-alias" type="text" maxlength="24" value="${escapeAttr(this.identity.alias)}" />
           <button id="btn-save-alias" class="btn-secondary">Salva</button>
         </div>
-        <p class="hint">Solo uno pseudonimo, da 3 a 24 caratteri. Nessuna email, nessuna password: il profilo è una chiave anonima che vive su questo dispositivo, e il server conosce di te solo i totali (km, uscite, celle) e, per 30 giorni, quali celle hai depositato, per poter togliere i feromoni finti. Impronta: <code>${this.identity.publicKeyHash.slice(0, 12)}…</code></p>
+        <p class="hint">Solo uno pseudonimo, da 3 a 24 caratteri. Nessuna email, nessuna password: il profilo è una chiave anonima che vive su questo dispositivo.</p>
+      </div>
+
+      <div class="card">
+        <strong>Non perdere il tuo profilo</strong>
+        <p class="hint">Profilo e uscite vivono solo su questo dispositivo: se cancelli i dati del browser o cambi telefono, senza una copia li perdi. Salva il backup (un file) in un posto tuo: contiene la tua chiave.</p>
+        <div class="btn-row">
+          <button id="btn-export-all" class="btn-primary">Salva il backup</button>
+          <button id="btn-import-all" class="btn-secondary">Ripristina</button>
+        </div>
+        <input id="inp-backup-file" type="file" accept=".json,application/json" hidden />
       </div>
 
       <div class="card">
         <strong>Stesso profilo su più dispositivi</strong>
-        <p class="hint">Ogni dispositivo nasce con un profilo suo. Per unirli: sul dispositivo col profilo da tenere premi <b>Mostra QR</b>, sull'altro premi <b>Inquadra QR</b>.</p>
+        <p class="hint">Sul dispositivo col profilo da tenere premi <b>Mostra QR</b>, sull'altro premi <b>Inquadra QR</b>.</p>
         <div class="btn-row">
           <button id="btn-show-qr" class="btn-secondary">Mostra QR</button>
           <button id="btn-scan-qr" class="btn-secondary">Inquadra QR</button>
@@ -1780,6 +1875,61 @@ export class AppController {
         </details>
       </div>
 
+      <div class="card">
+        <strong>Contatto SOS</strong>
+        <p class="hint">In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
+        <label class="field">
+          <span>Nome</span>
+          <input id="inp-sos-name" type="text" value="${escapeAttr(this.settings.emergencyLabel)}" />
+        </label>
+        <label class="field">
+          <span>Telefono per SMS posizione</span>
+          <input id="inp-sos-phone" type="tel" placeholder="+39 333 1234567" value="${escapeAttr(this.settings.emergencyPhone)}" />
+        </label>
+        <button id="btn-save-settings" class="btn-primary">Salva contatto</button>
+      </div>
+
+      <div class="card">
+        <strong>Privacy</strong>
+        <label class="field">
+          <span>Taglio di inizio e fine traccia: <strong id="trim-val">${this.settings.endpointTrimMeters} m</strong></span>
+          <input id="inp-trim" type="range" min="100" max="800" step="50" value="${this.settings.endpointTrimMeters}" />
+        </label>
+        <p class="hint">Cosa sa il server: le celle già tagliate, con il verso di percorrenza (senza orari né ordine di passaggio), i tuoi totali per la classifica e, per 30 giorni, quali celle sono arrivate dal tuo profilo anonimo, così i feromoni finti si possono togliere. Nessun indirizzo IP, nessuna email. Tetto: circa 100 km di feromoni al giorno (32 km il primo giorno); il resto parte il giorno dopo.</p>
+      </div>
+
+      <div class="card">
+        <strong>Preferenze</strong>
+        <label class="field">
+          <span>Mappa</span>
+          <select id="inp-theme">
+            <option value="auto" ${this.settings.mapTheme === 'auto' ? 'selected' : ''}>Automatica (scura dal tramonto all’alba)</option>
+            <option value="day" ${this.settings.mapTheme === 'day' ? 'selected' : ''}>Sempre chiara</option>
+            <option value="night" ${this.settings.mapTheme === 'night' ? 'selected' : ''}>Sempre scura</option>
+          </select>
+        </label>
+        ${
+          isNativeApp()
+            ? `<label class="field">
+          <span>Schermo in Pedala</span>
+          <select id="inp-screen">
+            <option value="auto" ${this.settings.screenOn !== 'always' ? 'selected' : ''}>Acceso solo navigando un percorso (consuma meno)</option>
+            <option value="always" ${this.settings.screenOn === 'always' ? 'selected' : ''}>Sempre acceso</option>
+          </select>
+        </label>`
+            : ''
+        }
+        <p class="hint">${
+          isNativeApp()
+            ? 'Stai usando l’app Android: la registrazione continua anche a schermo spento (notifica “CicloAnts sta registrando”). Se il telefono la interrompe, togli CicloAnts dall’ottimizzazione batteria.'
+            : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android.'
+        }</p>
+        <div class="btn-row">
+          ${isNativeApp() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
+          <button id="btn-replay-onboarding" class="btn-secondary">Rivedi l’introduzione</button>
+        </div>
+      </div>
+
       ${
         isNativeApp()
           ? `<div class="card">
@@ -1790,87 +1940,27 @@ export class AppController {
           : ''
       }
 
-      <div class="card">
-        <strong>Backup</strong>
-        <p class="hint">Un unico file con profilo, uscite, segnalazioni in bozza e impostazioni: per reinstallare l'app o cambiare telefono senza perdere nulla. Contiene la tua chiave: tienilo in un posto tuo.</p>
+      <details class="card advanced">
+        <summary><strong>Avanzate</strong></summary>
+        <p class="hint">Impostazioni tecniche: cambiale solo se sai cosa fanno.</p>
+        <label class="field">
+          <span>Server della colonia (URL API; vuoto = solo su questo telefono)</span>
+          <div class="search-row">
+            <input id="inp-api" type="url" placeholder="https://cicloants-api.tuodominio.workers.dev" value="${escapeAttr(this.settings.apiBaseUrl)}" />
+            <button id="btn-save-api" class="btn-secondary">Salva</button>
+          </div>
+        </label>
+        <div class="hint">Impronta del profilo: <code>${this.identity.publicKeyHash.slice(0, 12)}…</code> · Uscite salvate: <strong>${this.rides.length}</strong> · Bozze POI: <strong>${this.drafts.filter((d) => d.status === 'draft').length}</strong></div>
         <div class="btn-row">
-          <button id="btn-export-all" class="btn-secondary">Esporta tutto</button>
-          <button id="btn-import-all" class="btn-secondary">Importa backup</button>
+          <button id="btn-clear-phero" class="btn-secondary">Svuota cache feromoni</button>
         </div>
-        <input id="inp-backup-file" type="file" accept=".json,application/json" hidden />
+        <p class="hint">La cache contiene le celle già scaricate per vederle anche senza rete: svuotarla non cancella nulla dal server.</p>
         <details class="more">
           <summary>Ricomincia da zero</summary>
           <p class="hint">Crea un profilo nuovo su questo dispositivo. Il vecchio resta in classifica ma non potrai più usarlo, se non hai un backup o il suo QR.</p>
           <button id="btn-new-identity" class="btn-danger">Nuovo profilo</button>
         </details>
-      </div>
-
-      <div class="card">
-        <strong>Privacy tracce & Backend</strong>
-        <label class="field">
-          <span>Taglio inizio/fine traccia (metri): <strong id="trim-val">${this.settings.endpointTrimMeters} m</strong></span>
-          <input id="inp-trim" type="range" min="100" max="800" step="50" value="${this.settings.endpointTrimMeters}" />
-        </label>
-        <p class="hint">Cosa sa il server: le celle già tagliate (senza orari né ordine di passaggio), i tuoi totali per la classifica e, per 30 giorni, quali celle sono arrivate dal tuo profilo anonimo, così i feromoni finti si possono togliere. Nessun indirizzo IP, nessuna email. Tetto: circa 100 km di feromoni al giorno (32 km il primo giorno); il resto parte il giorno dopo.</p>
-        <label class="field">
-          <span>URL API (vuoto = solo su questo telefono)</span>
-          <input id="inp-api" type="url" placeholder="https://cicloants-api.tuodominio.workers.dev" value="${escapeAttr(this.settings.apiBaseUrl)}" />
-        </label>
-        <label class="field">
-          <span>Mappa</span>
-          <select id="inp-theme">
-            <option value="auto" ${this.settings.mapTheme === 'auto' ? 'selected' : ''}>Automatica (scura dal tramonto all’alba)</option>
-            <option value="day" ${this.settings.mapTheme === 'day' ? 'selected' : ''}>Sempre chiara</option>
-            <option value="night" ${this.settings.mapTheme === 'night' ? 'selected' : ''}>Sempre scura</option>
-          </select>
-        </label>
-        <button id="btn-replay-onboarding" class="btn-secondary">Rivedi l’introduzione</button>
-      </div>
-
-      <div class="card">
-        <strong>Contatto SOS (salvato solo in locale)</strong>
-        <p class="hint">Lɜ ciclistɜ subiscono spesso soprusi in strada, e le donne che fanno sport all'aperto sono esposte ogni giorno a molestie e violenza. In Pedala tieni premuto <strong>SOS</strong> 1,5 s: posizione in grande, 112, SMS con la posizione a questo contatto, sirena e flash. Il contatto resta solo sul telefono.</p>
-        <label class="field">
-          <span>Nome</span>
-          <input id="inp-sos-name" type="text" value="${escapeAttr(this.settings.emergencyLabel)}" />
-        </label>
-        <label class="field">
-          <span>Telefono per SMS posizione</span>
-          <input id="inp-sos-phone" type="tel" placeholder="+39 333 1234567" value="${escapeAttr(this.settings.emergencyPhone)}" />
-        </label>
-        <button id="btn-save-settings" class="btn-primary">Salva impostazioni</button>
-      </div>
-
-      <div class="card">
-        <strong>Registrazione in background</strong>
-        <p class="hint">${
-          isNativeApp()
-            ? 'Stai usando l’app Android: la registrazione continua anche a schermo spento (notifica “CicloAnts sta registrando”). Se il telefono la interrompe, togli CicloAnts dall’ottimizzazione batteria.'
-            : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android dalla pagina delle release su GitHub.'
-        }</p>
-        ${isNativeApp() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
-        ${
-          isNativeApp()
-            ? `<label class="field">
-          <span>Schermo in Pedala</span>
-          <select id="inp-screen">
-            <option value="auto" ${this.settings.screenOn !== 'always' ? 'selected' : ''}>Acceso solo navigando un percorso (consuma meno)</option>
-            <option value="always" ${this.settings.screenOn === 'always' ? 'selected' : ''}>Sempre acceso</option>
-          </select>
-        </label>
-        <p class="hint">Lo schermo acceso è la voce che consuma più batteria. Nelle uscite libere la registrazione continua anche a schermo spento: per vedere velocità e km basta riaccenderlo.</p>`
-            : ''
-        }
-      </div>
-
-      <div class="card">
-        <strong>Dati sul telefono</strong>
-        <div class="hint">Uscite salvate: <strong>${this.rides.length}</strong> · Bozze POI: <strong>${this.drafts.filter((d) => d.status === 'draft').length}</strong></div>
-        <div class="btn-row">
-          <button id="btn-clear-phero" class="btn-danger">Svuota cache feromoni</button>
-        </div>
-        <p class="hint">La cache contiene le celle già scaricate per vederle anche senza rete: svuotarla non cancella nulla dal server.</p>
-      </div>
+      </details>
     `;
 
     document.getElementById('btn-save-alias')!.addEventListener('click', () => void this.saveAlias());
@@ -1924,6 +2014,21 @@ export class AppController {
     document.getElementById('inp-trim')!.addEventListener('input', (e) => {
       document.getElementById('trim-val')!.textContent = `${(e.target as HTMLInputElement).value} m`;
     });
+    // Il taglio si salva da solo appena lo si lascia
+    document.getElementById('inp-trim')!.addEventListener('change', async (e) => {
+      this.settings.endpointTrimMeters = Number((e.target as HTMLInputElement).value);
+      await localStore.saveSettings(this.settings);
+      this.toast(`Taglio di inizio e fine traccia: ${this.settings.endpointTrimMeters} m`);
+    });
+    document.getElementById('btn-save-api')!.addEventListener('click', async () => {
+      this.settings.apiBaseUrl = (document.getElementById('inp-api') as HTMLInputElement).value.trim();
+      await localStore.saveSettings(this.settings);
+      this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
+      this.updateSyncBadge();
+      this.toast('Server salvato');
+      this.refreshPheromones();
+      void this.processPendingUploads();
+    });
 
     document.getElementById('inp-screen')?.addEventListener('change', (e) => {
       this.settings.screenOn = (e.target as HTMLSelectElement).value === 'always' ? 'always' : 'auto';
@@ -1931,17 +2036,10 @@ export class AppController {
       this.toast(this.settings.screenOn === 'always' ? 'In Pedala lo schermo resterà sempre acceso.' : 'In Pedala lo schermo resta acceso solo navigando un percorso.');
     });
     document.getElementById('btn-save-settings')!.addEventListener('click', async () => {
-      this.settings.endpointTrimMeters = Number((document.getElementById('inp-trim') as HTMLInputElement).value);
-      this.settings.apiBaseUrl = (document.getElementById('inp-api') as HTMLInputElement).value.trim();
       this.settings.emergencyLabel = (document.getElementById('inp-sos-name') as HTMLInputElement).value.trim();
       this.settings.emergencyPhone = (document.getElementById('inp-sos-phone') as HTMLInputElement).value.trim();
-
       await localStore.saveSettings(this.settings);
-      this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
-      this.updateSyncBadge();
-      this.toast('Impostazioni salvate');
-      this.refreshPheromones();
-      void this.processPendingUploads();
+      this.toast('Contatto SOS salvato');
     });
 
     document.getElementById('btn-clear-phero')!.addEventListener('click', async () => {
@@ -1957,6 +2055,7 @@ export class AppController {
   private async enterRideMode(resume?: ActiveRide): Promise<void> {
     if (this.inRideMode) return;
     this.inRideMode = true;
+    this.showTipOnce('sos');
     document.getElementById('app')!.classList.add('in-ride');
     document.getElementById('sheet')!.classList.add('hidden');
     document.getElementById('tab-bar')!.classList.add('hidden');

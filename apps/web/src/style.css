@@ -2,7 +2,8 @@
   --bg: #f8fafc;
   --surface: #ffffff;
   --ink: #0f172a;
-  --muted: #475569;
+  /* Testi secondari: grigio scuro, leggibile anche al sole */
+  --muted: #334155;
   --border: #cbd5e1;
   --primary: #0f766e;
   --primary-dark: #115e59;
@@ -33,7 +34,7 @@
   --bg: #1e293b;
   --surface: #0f172a;
   --ink: #e2e8f0;
-  --muted: #94a3b8;
+  --muted: #c0cad8;
   --border: #475569;
   --line: #334155;
   --soft: #273449;
@@ -842,7 +843,7 @@ input:focus, select:focus, textarea:focus {
   width: 46px;
   height: 8px;
   border-radius: 4px;
-  background: linear-gradient(90deg, #38bdf8, #10b981 35%, #f59e0b 70%, #ef4444);
+  background: linear-gradient(90deg, #38bdf8, #eab308 35%, #f97316 70%, #dc2626);
 }
 .legend-cycleway {
   width: 46px;
@@ -1368,3 +1369,49 @@ details.more > * + * { margin-top: 8px; }
   letter-spacing: 1px;
   box-shadow: 0 6px 16px rgba(220, 38, 38, 0.4);
 }
+
+/* Crediti della mappa (OpenStreetMap, OpenMapTiles, OpenFreeMap): sopra la barra in basso, mai coperti.
+   All'apertura sono scritti per esteso; al primo tocco sulla mappa si richiudono nel pulsante ⓘ
+   (come ammettono le linee guida di attribuzione di OpenStreetMap per i telefoni). */
+/* Sopra la legenda (in basso a sinistra), così il testo per esteso non ci finisce sotto */
+.maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 136px); }
+#app.in-ride .maplibregl-ctrl-bottom-right { bottom: var(--ride-panel-h, 220px); }
+.maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 10px 4px 0; }
+
+/* Avviso contromano nella scheda del percorso della colonia */
+.route-warn {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Pianifica ridotto: solo A, B e Calcola; il resto compare toccando un campo o "Altre opzioni" */
+.plan-more { display: none; align-self: flex-start; }
+.plan-compact .plan-more { display: inline-block; }
+.plan-compact .plan-extra { display: none; }
+.plan-wrap { display: flex; flex-direction: column; gap: 12px; }
+.here-link, .plan-more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--primary-ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+:root.map-night .here-link, :root.map-night .plan-more { color: #5eead4; }
+
+/* Uscite: import GPX in fondo, discreto */
+.gpx-import { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 2px; }
+.gpx-import .hint { margin: 0; }
+.gpx-import .btn-secondary { flex-shrink: 0; }
+
+/* Profilo: impostazioni tecniche chiuse in fondo */
+.advanced > summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; }
+.advanced > summary::after { content: '▸'; color: var(--muted); }
+.advanced[open] > summary::after { content: '▾'; }
+.advanced[open] { display: flex; flex-direction: column; gap: 10px; }

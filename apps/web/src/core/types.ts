@@ -114,6 +114,10 @@ export interface PlannedRoute {
   source: 'brouter' | 'osrm' | 'colony';
   /** Solo per la scia della colonia: metri percorsi sulle tracce stesse (non su strada). */
   trailM?: number;
+  /** Solo per la scia della colonia: i tratti sulle tracce (per l'avviso contromano). */
+  trailParts?: LatLng[][];
+  /** Metri della scia contro il senso unico di OpenStreetMap (undefined = non ancora verificato). */
+  contraflowM?: number;
   coordinates: LatLng[];
   distanceM: number;
   durationSec: number;
@@ -158,6 +162,8 @@ export interface AppSettings {
   screenOn?: 'auto' | 'always';
   /** Schermate di benvenuto già viste. */
   onboardingDone: boolean;
+  /** Spiegazioni mostrate una volta, la prima volta che si apre una sezione ('profile', 'map', 'sos'). */
+  tipsSeen?: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

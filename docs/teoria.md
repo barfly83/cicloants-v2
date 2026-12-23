@@ -93,7 +93,7 @@ BRouter non sa nulla dei feromoni: se nessuna delle sue proposte passa dalla str
 
 In tutti e tre i passi conta solo il feromone depositato **nel verso in cui stai andando** (vedi [Il verso di percorrenza](#il-verso-di-percorrenza)); lo stesso vale per il punteggio feromoni qui sotto.
 
-La scheda del percorso dice quanti km corrono sulle tracce: sono una proposta della colonia, non una garanzia, e la strada la valuti tu. Se la scia allunga di oltre il 60% rispetto al percorso più corto, non viene proposta.
+La scheda del percorso dice quanti km corrono sulle tracce: sono una proposta della colonia, non una garanzia, e la strada la valuti tu. Se la scia va contro un senso unico, la scheda lo dice con un avviso (⚠️ "circa 300 m contromano"): CicloAnts confronta i tratti sulla scia con i sensi unici di OpenStreetMap, chiedendoli a Overpass solo per le strade lungo le tracce della colonia. Non riceve né la tua posizione né la partenza o la destinazione. Le strade dove le bici possono andare nei due sensi non contano. Se la scia allunga di oltre il 60% rispetto al percorso più corto, non viene proposta.
 
 Poi tutte le alternative si ordinano mescolando due criteri:
 
@@ -113,12 +113,12 @@ Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ po
 - **Da lontano** le celle sono sommate in esagoni di circa 150 m, per vedere a colpo d'occhio le zone più battute. Avvicinandoti oltre la vista con cui si apre la mappa (poche strade sullo schermo) compaiono le celle vere.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
-La scala dei feromoni è la stessa della prima versione:
+La scala dei feromoni va dall'azzurro al rosso, senza verde, così si legge anche con il daltonismo rosso-verde:
 
 | Colore | Significato |
 |---|---|
 | 🔵 Azzurro | pochi passaggi: traccia appena tracciata |
-| 🟢 Verde | percorso discretamente usato |
+| 🟡 Giallo | percorso discretamente usato |
 | 🟠 Arancio | percorso molto popolare |
 | 🔴 Rosso | il **percorso che massimizza la saggezza collettiva** |
 
