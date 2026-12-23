@@ -1353,3 +1353,18 @@ details.more > * + * { margin-top: 8px; }
 
 .colony-count { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--primary-soft); color: var(--ink); font-size: 13px; }
 .colony-count.hidden { display: none; }
+
+/* Onboarding: il tasto SOS come appare in Pedala */
+.onb-sos {
+  display: inline-grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #dc2626;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.4);
+}
