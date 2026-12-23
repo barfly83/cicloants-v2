@@ -65,7 +65,7 @@ Effetti:
 
 - il profilo non ottiene più sessioni e non può più depositare né segnalare (risposta `403 banned`);
 - sparisce dalla classifica (i suoi totali vengono cancellati) e le sue segnalazioni vengono eliminate;
-- con `"revert":true` i suoi depositi degli ultimi 30 giorni vengono sottratti dalla mappa. Le celle passate solo da quel profilo spariscono; le altre perdono il suo contributo. Si procede a blocchi di 12 invii per richiesta: se `uploadsLeft` è maggiore di 0, ripeti il comando.
+- con `"revert":true` i suoi depositi degli ultimi 30 giorni vengono sottratti dalla mappa. Le celle passate solo da quel profilo spariscono; le altre perdono il suo contributo. Si sottrae anche il verso di percorrenza di quei depositi. Il verso recuperato per le uscite vecchie (`/api/pheromones/directions`) non è nel registro e non si annulla: non aggiunge peso, e ogni settore resta al massimo pari al peso della cella. Si procede a blocchi di 12 invii per richiesta: se `uploadsLeft` è maggiore di 0, ripeti il comando.
 
 Per togliere la sospensione:
 

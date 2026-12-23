@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   decayedWeight,
+  dominantBearing,
   intensityReference,
   normalizeIntensity,
   smoothDisplayCells,
@@ -58,6 +59,66 @@ export interface MapViewport {
   north: number;
   east: number;
   zoom: number;
+}
+
+/**
+ * Pallino con la punta (goccia) per le celle pedalate in un solo verso: la punta indica il verso.
+ * Immagine SDF (campo di distanza) così MapLibre la colora con la stessa scala dei pallini tondi.
+ * Il cerchio ha raggio 16 px logici al centro dell'immagine; la punta arriva a 1,6 raggi.
+ */
+const DROP_RADIUS = 16;
+let dropImage: { width: number; height: number; data: Uint8Array } | null = null;
+
+function teardropSdf(): { width: number; height: number; data: Uint8Array } {
+  if (dropImage) return dropImage;
+  const ratio = 2; // nitida sugli schermi ad alta densità
+  const R = DROP_RADIUS * ratio;
+  const size = 64 * ratio;
+  const c = size / 2;
+  const tip = 1.6 * R;
+  // Punti di tangenza dal vertice al cerchio
+  const a = Math.acos(R / tip);
+  const t1 = { x: c + R * Math.sin(a), y: c - R * Math.cos(a) };
+  const t2 = { x: c - R * Math.sin(a), y: c - R * Math.cos(a) };
+  const T = { x: c, y: c - tip };
+  const inTri = (x: number, y: number) => {
+    const s1 = (t1.x - T.x) * (y - T.y) - (t1.y - T.y) * (x - T.x);
+    const s2 = (t2.x - t1.x) * (y - t1.y) - (t2.y - t1.y) * (x - t1.x);
+    const s3 = (T.x - t2.x) * (y - t2.y) - (T.y - t2.y) * (x - t2.x);
+    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+  };
+  const inside = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      inside[y * size + x] = (px - c) ** 2 + (py - c) ** 2 <= R * R || inTri(px, py) ? 1 : 0;
+    }
+  // Distanza (in px) dal bordo, cercata entro `rad`; stessa convenzione di TinySDF (bordo = 191)
+  const rad = 8 * ratio;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const me = inside[y * size + x];
+      let best = rad;
+      for (let dy = -rad; dy <= rad; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= size) continue;
+        for (let dx = -rad; dx <= rad; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= size || inside[yy * size + xx] === me) continue;
+          const d = Math.hypot(dx, dy);
+          if (d < best) best = d;
+        }
+      }
+      const signed = (me ? -best + 0.5 : best - 0.5) / ratio;
+      const v = Math.round(255 - 255 * (signed / 8 + 0.25));
+      const o = (y * size + x) * 4;
+      data[o] = data[o + 1] = data[o + 2] = 255;
+      data[o + 3] = Math.max(0, Math.min(255, v));
+    }
+  dropImage = { width: size, height: size, data };
+  return dropImage;
 }
 
 export class BikeMapView {
@@ -260,6 +321,35 @@ export class BikeMapView {
           'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.8, 1, 0.95],
           'circle-blur': 0,
         },
+        // Celle a doppio senso o con verso sconosciuto
+        filter: ['!', ['has', 'bearing']],
+      },
+      beforeId
+    );
+    // Celle pedalate in un solo verso: stesso pallino, con la punta nel verso di percorrenza
+    if (!this.map.hasImage('phero-drop')) this.map.addImage('phero-drop', teardropSdf(), { sdf: true, pixelRatio: 2 });
+    this.map.addLayer(
+      {
+        id: 'pheromones-fine-drops',
+        type: 'symbol',
+        source: 'pheromones-fine',
+        filter: ['has', 'bearing'],
+        layout: {
+          'icon-image': 'phero-drop',
+          // 60% del raggio dei pallini tondi (raggio dell'immagine: 16 px): gocce separate, una fila
+          // che indica il verso. Della stessa misura si coprirebbero a vicenda e la punta non si vedrebbe.
+          'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.0675, 13, 0.105, 14, 0.1575, 16, 0.5625, 20, 9],
+          'icon-rotate': ['get', 'bearing'],
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'intensity'],
+        },
+        paint: {
+          'icon-color': colorRamp,
+          'icon-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.8, 1, 0.95],
+        },
       },
       beforeId
     );
@@ -441,7 +531,14 @@ export class BikeMapView {
         const props = { intensity, weight: Math.round(w * 10) / 10, passes: cell.reportsCount };
         if (getResolution(cell.h3) >= PHEROMONE_H3_RES) {
           const [lat, lng] = cellToLatLng(cell.h3);
-          fineRaw.push({ h3: cell.h3, lat, lng, intensity, props });
+          const bearing = dominantBearing(cell.dirs);
+          fineRaw.push({
+            h3: cell.h3,
+            lat,
+            lng,
+            intensity,
+            props: bearing === null ? props : { ...props, bearing: Math.round(bearing) },
+          });
         } else {
           const ring = cellToBoundary(cell.h3, true); // [lng, lat][]
           ring.push(ring[0]);

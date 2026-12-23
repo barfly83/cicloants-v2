@@ -150,6 +150,7 @@ export function ridesToMerge(backupRides: RideRecord[], existingIds: Set<string>
       if (r.status !== 'pending') return r;
       const copy: RideRecord = { ...r, status: 'review' };
       delete copy.pendingCells;
+      delete copy.pendingDirs;
       return copy;
     });
 }

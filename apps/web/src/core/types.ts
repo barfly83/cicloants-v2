@@ -35,6 +35,10 @@ export interface RideRecord {
   source: 'gps' | 'gpx';
   /** Celle ancora da inviare (coda resiliente: si svuota a blocchi). */
   pendingCells?: string[];
+  /** Verso di percorrenza delle celle ancora da inviare (maschere di bit, parallele a pendingCells). */
+  pendingDirs?: number[];
+  /** Il server conosce il verso di questa uscita (inviato con le celle o recuperato dopo). */
+  directionsSent?: boolean;
   depositedCells?: number;
   /** Celle in cui questa uscita è stata la prima in assoluto (dato dal server). */
   pioneerCells?: number;
@@ -87,6 +91,12 @@ export interface PheromoneCell {
   weight: number;
   reportsCount: number;
   updatedAt: number;
+  /**
+   * Verso di percorrenza: per ciascuno degli 8 settori da 45° (0 = verso nord, 2 = est…) la quota
+   * del peso depositata andando in quel verso. Assente = verso sconosciuto (passaggi vecchi):
+   * la cella vale in entrambi i versi.
+   */
+  dirs?: number[];
 }
 
 export interface RouteStep {

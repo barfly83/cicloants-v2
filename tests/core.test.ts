@@ -504,3 +504,65 @@ test('disegno della scia: una strada dritta non fa più zigzag', () => {
   const inner = out.slice(3, -3).map((c) => c.intensity);
   assert.ok(Math.max(...inner) - Math.min(...inner) < 0.25);
 });
+
+// ── Verso di percorrenza ──
+import { directionFactor, dominantBearing, parseDirections } from '../apps/web/src/core/pheromones';
+import { headingToBin, trackToDirectedCells } from '../apps/web/src/core/privacy';
+import { directionText, readMasks } from '../backend/src/directions';
+
+test('verso: le celle di una traccia verso est hanno il settore est, al ritorno il settore ovest', () => {
+  const east: { lat: number; lng: number }[] = [];
+  for (let lng = 12.48; lng <= 12.50; lng += 0.0002) east.push({ lat: 41.89, lng });
+  const out = trackToDirectedCells(east, 300);
+  // Stesse celle di prima (privacy invariata): il verso si aggiunge, non cambia cosa si invia
+  assert.deepEqual(out.cells, trackToAnonymizedCells(east, 300));
+  assert.equal(out.dirs.length, out.cells.length);
+  const eastBit = 1 << headingToBin(90);
+  assert.ok(out.dirs.every((m) => m === eastBit), `maschere: ${[...new Set(out.dirs)]}`);
+  const back = trackToDirectedCells(east.slice().reverse(), 300);
+  assert.ok(back.dirs.every((m) => m === 1 << headingToBin(270)));
+  // Andata e ritorno nella stessa uscita: entrambi i versi
+  const both = trackToDirectedCells([...east, ...east.slice().reverse()], 300);
+  const mid = both.dirs[both.cells.indexOf(llToCell(41.89, 12.49, 12))];
+  assert.equal(mid, eastBit | (1 << headingToBin(270)));
+});
+
+test('verso: una cella pedalata solo verso est non vale verso ovest; verso sconosciuto vale ovunque', () => {
+  const east = parseDirections('2:100');
+  assert.equal(directionFactor(east, 90), 1);
+  assert.equal(directionFactor(east, 270), 0);
+  assert.equal(directionFactor(east, 45), 0.5);
+  assert.equal(directionFactor(undefined, 270), 1);
+  // Metà dei passaggi senza verso (vecchi): valgono in entrambi i versi
+  assert.equal(directionFactor(parseDirections('2:50'), 270), 0.5);
+  assert.equal(dominantBearing(east), 90);
+  assert.equal(dominantBearing(parseDirections('2:50,6:50')), null);
+  assert.equal(parseDirections(''), undefined);
+  // Lato server: testo compatto e maschere dall'invio
+  assert.equal(directionText(4, [0, 0, 3, 0, 0, 0, 1, 0]), '2:75,6:25');
+  assert.equal(directionText(4, [0, 0, 0, 0, 0, 0, 0, 0]), '');
+  const m = readMasks(['a', 'b', 'a'], [4, 999, 64]);
+  assert.equal(m.get('a'), 68);
+  assert.equal(m.get('b'), 0);
+  assert.equal(readMasks(['a'], undefined).get('a'), 0);
+});
+
+test('verso: la scia della colonia non propone un contromano nel verso sbagliato', () => {
+  const from = { lat: 41.89, lng: 12.48 };
+  const to = { lat: 41.89, lng: 12.50 };
+  const trailLat = 41.8915;
+  const make = (dir: string) => {
+    const cells = new Map<string, PheromoneCell>();
+    for (let lng = 12.4825; lng <= 12.4975; lng += 0.00004) {
+      const h3 = llToCell(trailLat, lng, 12);
+      cells.set(h3, { h3, weight: 20, reportsCount: 10, updatedAt: Date.now(), dirs: parseDirections(dir) });
+    }
+    return [...cells.values()];
+  };
+  // Pedalata solo verso ovest (il ritorno): andando verso est non è una scia
+  assert.deepEqual(colonyPlan(from, to, make('6:100')), []);
+  // Ma lo è nel verso giusto
+  assert.ok(colonyPlan(to, from, make('6:100')).some((l) => l.kind === 'trail'));
+  // E verso est se è stata pedalata in quel verso
+  assert.ok(colonyPlan(from, to, make('2:100')).some((l) => l.kind === 'trail'));
+});

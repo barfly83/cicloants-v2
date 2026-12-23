@@ -61,6 +61,12 @@ Ogni cella attraversata riceve:
 
 dove `q` è la valutazione dell'uscita (0.5, 1 o 1.5). Una stessa uscita conta **una sola volta** per cella: girare in tondo nello stesso isolato non gonfia il feromone.
 
+### Il verso di percorrenza
+
+Il feromone ricorda anche **in che verso** è stata attraversata ogni cella: uno degli 8 settori della rosa dei venti (nord, nord-est, est…), misurato su 20 m di traccia prima e dopo la cella, così il tremolio del GPS non conta. Serve perché una strada usata sempre in un verso non diventi un consiglio nel verso opposto: se torni dall'ufficio pedalando contromano su una via a senso unico, quella scia vale **solo per il ritorno**. All'andata la colonia non te la propone.
+
+Una cella percorsa in entrambi i versi vale in entrambi. Le celle depositate prima che esistesse il verso valgono in entrambi i versi; per le uscite ancora salvate sul telefono, l'app manda il verso da sola una volta (il peso non cambia).
+
 ## L'evaporazione
 
 Nella formula classica il feromone evapora a ogni istante:
@@ -85,6 +91,8 @@ BRouter non sa nulla dei feromoni: se nessuna delle sue proposte passa dalla str
 2. i tratti del corridoio che corrono sulla scia si percorrono **cella per cella sulle tracce stesse**, con le celle da 10 m: il percorso passa dove hanno pedalato le formiche, anche contromano, sul marciapiede o in un passaggio che le mappe non conoscono. Un navigatore stradale lì farebbe il giro dell'isolato;
 3. solo i raccordi (dalla partenza alla scia, tra un tratto di scia e l'altro, dalla scia all'arrivo) li calcola BRouter.
 
+In tutti e tre i passi conta solo il feromone depositato **nel verso in cui stai andando** (vedi [Il verso di percorrenza](#il-verso-di-percorrenza)); lo stesso vale per il punteggio feromoni qui sotto.
+
 La scheda del percorso dice quanti km corrono sulle tracce: sono una proposta della colonia, non una garanzia, e la strada la valuti tu. Se la scia allunga di oltre il 60% rispetto al percorso più corto, non viene proposta.
 
 Poi tutte le alternative si ordinano mescolando due criteri:
@@ -101,7 +109,7 @@ Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ po
 
 ## La mappa
 
-- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa.
+- **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa. Le celle pedalate quasi solo in un verso sono **pallini con la punta**, che indica il verso; quelle a doppio senso restano tonde.
 - **Da lontano** le celle sono sommate in esagoni di circa 150 m, per vedere a colpo d'occhio le zone più battute. Avvicinandoti (zoom 13, un quartiere sullo schermo) compaiono le celle vere.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
@@ -143,7 +151,7 @@ Il contatto di emergenza è salvato **solo sul telefono**: il server non sa null
 ## Privacy: anonimi davvero
 
 - **Nessun account**: niente email, password o numero di telefono. La tua identità è una coppia di chiavi crittografiche (ECDSA P-256) generata sul telefono; la chiave privata non lascia mai il dispositivo. Puoi esportare un codice di recupero per cambiare telefono.
-- **La traccia completa resta sul telefono.** Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico): niente orari, niente velocità, niente sequenza del viaggio.
+- **La traccia completa resta sul telefono.** Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico), ciascuna con il suo verso di percorrenza (uno degli 8 settori della rosa dei venti): niente orari, niente velocità, niente sequenza del viaggio.
 - **I primi e gli ultimi 300 m vengono tagliati** prima del deposito (regolabile da 100 a 800 m nel Profilo), così casa e ufficio non compaiono.
 - Per le classifiche il server conserva per ogni pseudonimo **solo dei totali e dei record** (km, uscite, celle, celle pioniere, pedalata più lunga, velocità media migliore). Per la velocità, insieme alle celle arrivano il **tempo in movimento** e la **distanza** dell'uscita misurati dal telefono, mai orari, ordine o velocità punto per punto. Una media non plausibile rispetto alle celle non viene contata.
 - **Registro dei depositi per 30 giorni**: per poter cancellare i feromoni finti di chi bara, il server ricorda per 30 giorni quali celle sono arrivate da quale profilo anonimo (solo le celle già tagliate, senza orari di passaggio né ordine). Dopo 30 giorni la riga viene cancellata e il deposito non è più collegabile a nessunə.

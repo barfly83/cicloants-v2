@@ -1,5 +1,5 @@
 import { latLngToCell } from 'h3-js';
-import { haversineM } from './geo';
+import { bearingDeg, haversineM } from './geo';
 import { densify } from './track';
 import type { LatLng } from './types';
 
@@ -95,6 +95,70 @@ export function trackToAnonymizedCells(
   }
 
   return Array.from(unique).sort();
+}
+
+/** Direzioni di percorrenza: 8 settori da 45° (0 = nord, 2 = est, 4 = sud, 6 = ovest). */
+export const DIRECTION_BINS = 8;
+
+export function headingToBin(deg: number): number {
+  return ((Math.round(deg / 45) % DIRECTION_BINS) + DIRECTION_BINS) % DIRECTION_BINS;
+}
+
+/** Distanza tra due settori (0..4): 0 stesso verso, 4 verso opposto. */
+export function binDistance(a: number, b: number): number {
+  const d = Math.abs(a - b) % DIRECTION_BINS;
+  return Math.min(d, DIRECTION_BINS - d);
+}
+
+/**
+ * Come `trackToAnonymizedCells`, ma con il verso di percorrenza: per ogni cella una maschera di bit
+ * dei settori in cui è stata attraversata (bit k = settore k; 0 = verso sconosciuto).
+ * Serve perché una strada pedalata solo in un verso (es. un contromano) non venga proposta
+ * nell'altro. Il verso si misura su ±20 m di traccia, così il tremolio del GPS non conta.
+ * Se nella stessa uscita una cella è percorsa in versi opposti (andata e ritorno) ha due bit;
+ * settori vicini (incertezza in curva) valgono come uno solo, il più frequente.
+ * Le celle restano in ordine alfabetico: niente sequenza del viaggio.
+ */
+export function trackToDirectedCells(
+  input: LatLng[] | LatLng[][],
+  trimMeters = 300,
+  resolution = PHEROMONE_H3_RES
+): { cells: string[]; dirs: number[] } {
+  const segments: LatLng[][] = isSegmentList(input) ? input : [input];
+  const safe = trimSegmentsEndpoints(segments, trimMeters);
+  const counts = new Map<string, number[]>();
+  for (const seg of safe) {
+    const pts = densify(seg, DENSIFY_STEP_M).filter(
+      (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 85 && Math.abs(p.lng) <= 180
+    );
+    for (let i = 0; i < pts.length; i++) {
+      const h = latLngToCell(pts[i].lat, pts[i].lng, resolution);
+      let c = counts.get(h);
+      if (!c) {
+        c = new Array(DIRECTION_BINS).fill(0);
+        counts.set(h, c);
+      }
+      const a = pts[Math.max(0, i - 5)];
+      const b = pts[Math.min(pts.length - 1, i + 5)];
+      if (haversineM(a, b) >= 8) c[headingToBin(bearingDeg(a, b))]++;
+    }
+  }
+
+  const cells = Array.from(counts.keys()).sort();
+  const dirs = cells.map((h) => {
+    const c = counts.get(h)!;
+    const order = c
+      .map((n, bin) => ({ n, bin }))
+      .filter((x) => x.n > 0)
+      .sort((x, y) => y.n - x.n);
+    const chosen: number[] = [];
+    for (const { n, bin } of order) {
+      if (chosen.length === 0) chosen.push(bin);
+      else if (n >= 2 && chosen.every((k) => binDistance(k, bin) >= 3)) chosen.push(bin);
+    }
+    return chosen.reduce((m, k) => m | (1 << k), 0);
+  });
+  return { cells, dirs };
 }
 
 function isSegmentList(input: LatLng[] | LatLng[][]): input is LatLng[][] {

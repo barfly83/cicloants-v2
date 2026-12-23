@@ -12,10 +12,13 @@
  *    (~10 m): è il tracciato reale delle formiche, contromano e marciapiedi compresi, che un
  *    navigatore stradale non seguirebbe mai (farebbe il giro dell'isolato);
  * 3. solo i raccordi (partenza → scia, scia → scia, scia → arrivo) si chiedono a BRouter.
+ *
+ * Verso di percorrenza: una cella vale come scia solo nel verso in cui è stata pedalata
+ * (`directionFactor`): un contromano usato solo al ritorno non viene proposto all'andata.
  */
 import { cellToLatLng, cellToParent, gridDisk, latLngToCell } from 'h3-js';
-import { haversineM } from './geo';
-import { decayedWeight, intensityReference, normalizeIntensity } from './pheromones';
+import { bearingDeg, haversineM } from './geo';
+import { decayedWeight, directionFactor, intensityReference, mergeDirections, normalizeIntensity } from './pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES } from './privacy';
 import type { LatLng, PheromoneCell } from './types';
 
@@ -23,6 +26,8 @@ import type { LatLng, PheromoneCell } from './types';
 const MAX_DISCOUNT = 0.8;
 /** Intensità minima (0..1) per considerare una cella parte della scia. */
 const TRAIL_MIN = 0.3;
+/** Sotto questa quota (verso opposto a quello pedalato) la cella fine non è scia percorribile. */
+const MIN_DIRECTION = 0.2;
 /** Un tratto di scia conta solo se è lungo almeno così. */
 const MIN_RUN_M = 250;
 /** Oltre questa distanza A–B la ricerca diventa troppo pesante per il telefono. */
@@ -31,6 +36,13 @@ const MAX_DIRECT_M = 30_000;
 interface CoarseInfo {
   norm: number;
   best: LatLng;
+  /** Verso di percorrenza delle celle fini che contiene (vedi PheromoneCell.dirs). */
+  dirs?: number[];
+}
+
+interface FineInfo {
+  norm: number;
+  dirs?: number[];
 }
 
 class MinHeap {
@@ -80,7 +92,7 @@ function center(h3: string): LatLng {
 function coarseTrail(cells: PheromoneCell[], now: number): Map<string, CoarseInfo> {
   const weights = cells.map((c) => decayedWeight(c, now));
   const reference = intensityReference(weights);
-  const bestFine = new Map<string, { w: number; h3: string }>();
+  const bestFine = new Map<string, { w: number; h3: string; parts: Array<{ weight: number; dirs?: number[] }> }>();
   cells.forEach((c, i) => {
     let parent: string;
     try {
@@ -89,11 +101,19 @@ function coarseTrail(cells: PheromoneCell[], now: number): Map<string, CoarseInf
       return;
     }
     const cur = bestFine.get(parent);
-    if (!cur || weights[i] > cur.w) bestFine.set(parent, { w: weights[i], h3: c.h3 });
+    const part = { weight: weights[i], dirs: c.dirs };
+    if (!cur) bestFine.set(parent, { w: weights[i], h3: c.h3, parts: [part] });
+    else {
+      cur.parts.push(part);
+      if (weights[i] > cur.w) {
+        cur.w = weights[i];
+        cur.h3 = c.h3;
+      }
+    }
   });
   const out = new Map<string, CoarseInfo>();
-  for (const [parent, { w, h3 }] of bestFine) {
-    out.set(parent, { norm: normalizeIntensity(w, reference), best: center(h3) });
+  for (const [parent, { w, h3, parts }] of bestFine) {
+    out.set(parent, { norm: normalizeIntensity(w, reference), best: center(h3), dirs: mergeDirections(parts) });
   }
   return out;
 }
@@ -134,7 +154,8 @@ function searchCorridor(from: LatLng, to: LatLng, trail: Map<string, CoarseInfo>
       if (nb === cur || closed.has(nb)) continue;
       const nc = getCenter(nb);
       if (haversineM(from, nc) + haversineM(nc, to) > maxDetour) continue;
-      const norm = trail.get(nb)?.norm ?? 0;
+      const info = trail.get(nb);
+      const norm = info ? info.norm * directionFactor(info.dirs, bearingDeg(cc, nc)) : 0;
       const step = haversineM(cc, nc) * (1 - MAX_DISCOUNT * norm);
       const cand = g.get(cur)! + step;
       if (cand < (g.get(nb) ?? Infinity)) {
@@ -158,7 +179,7 @@ export type ColonyLeg = { kind: 'road'; from: LatLng; to: LatLng } | { kind: 'tr
  * scavalcando al massimo un buco di una cella. È il tracciato reale delle formiche, quindi
  * include contromano, marciapiedi e scorciatoie che un navigatore stradale non farebbe.
  */
-function followTrail(startH3: string, goalH3: string, fine: Map<string, number>): LatLng[] | null {
+function followTrail(startH3: string, goalH3: string, fine: Map<string, FineInfo>): LatLng[] | null {
   if (!fine.has(startH3) || !fine.has(goalH3)) return null;
   const goalC = center(goalH3);
   const g = new Map<string, number>([[startH3, 0]]);
@@ -175,10 +196,13 @@ function followTrail(startH3: string, goalH3: string, fine: Map<string, number>)
     const cc = center(cur);
     for (const nb of gridDisk(cur, 2)) {
       if (nb === cur || closed.has(nb)) continue;
-      const norm = fine.get(nb);
-      if (norm === undefined) continue;
+      const info = fine.get(nb);
+      if (info === undefined) continue;
       const nc = center(nb);
-      const cand = g.get(cur)! + haversineM(cc, nc) * (1 - MAX_DISCOUNT * norm);
+      // Nel verso opposto a quello pedalato la cella non è scia: non la si segue
+      const dir = directionFactor(info.dirs, bearingDeg(cc, nc));
+      if (dir < MIN_DIRECTION) continue;
+      const cand = g.get(cur)! + haversineM(cc, nc) * (1 - MAX_DISCOUNT * info.norm * dir);
       if (cand < (g.get(nb) ?? Infinity)) {
         g.set(nb, cand);
         prev.set(nb, cur);
@@ -225,15 +249,16 @@ export function colonyPlan(from: LatLng, to: LatLng, cells: PheromoneCell[], now
 
   const weights = cells.map((c) => decayedWeight(c, now));
   const reference = intensityReference(weights);
-  const fine = new Map<string, number>();
-  cells.forEach((c, i) => fine.set(c.h3, normalizeIntensity(weights[i], reference)));
+  const fine = new Map<string, FineInfo>();
+  cells.forEach((c, i) => fine.set(c.h3, { norm: normalizeIntensity(weights[i], reference), dirs: c.dirs }));
 
-  // Tratti consecutivi di scia lungo il corridoio
+  // Tratti consecutivi di scia lungo il corridoio (nel verso in cui lo si percorre)
   const runs: CoarseInfo[][] = [];
   let run: CoarseInfo[] = [];
-  for (const h of path) {
-    const info = trail.get(h);
-    if (info && info.norm >= TRAIL_MIN) {
+  for (let i = 0; i < path.length; i++) {
+    const info = trail.get(path[i]);
+    const heading = bearingDeg(center(path[Math.max(0, i - 1)]), center(path[Math.min(path.length - 1, i + 1)]));
+    if (info && info.norm * directionFactor(info.dirs, heading) >= TRAIL_MIN) {
       run.push(info);
     } else if (run.length) {
       runs.push(run);

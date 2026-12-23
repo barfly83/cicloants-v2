@@ -2,7 +2,7 @@ import teoriaMd from '../../../../docs/teoria.md?raw';
 import { encodePlusCode, formatDistance, formatDuration, haversineM } from '../core/geo';
 import { parseGpxTrackPoints, routeToGpx, trackToGpx } from '../core/gpx';
 import { rankRoutes } from '../core/pheromones';
-import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToAnonymizedCells } from '../core/privacy';
+import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES, trackToDirectedCells } from '../core/privacy';
 import { isDark, nextLightChange } from '../core/sun';
 import { checkForUpdate, installedBuild, openApkDownload, RELEASE_PAGE, type UpdateInfo } from '../services/updates';
 import { buildBackup, parseBackup, qrSvg, ridesToMerge, saveTextFile, scanQr } from '../services/transfer';
@@ -1298,7 +1298,7 @@ export class AppController {
   // ── Deposito feromoni: coda resiliente a blocchi ──
 
   private async depositRide(r: RideRecord): Promise<void> {
-    const cells = trackToAnonymizedCells(cleanTrack(r.points), this.settings.endpointTrimMeters);
+    const { cells, dirs } = trackToDirectedCells(cleanTrack(r.points), this.settings.endpointTrimMeters);
     if (cells.length === 0) {
       r.status = 'too_short';
       await localStore.saveRide(r);
@@ -1309,6 +1309,8 @@ export class AppController {
     }
     r.status = 'pending';
     r.pendingCells = cells;
+    r.pendingDirs = dirs;
+    r.directionsSent = true;
     r.depositedCells = 0;
     r.pioneerCells = 0;
     await localStore.saveRide(r);
@@ -1333,13 +1335,19 @@ export class AppController {
       for (const r of queue) {
         while (r.pendingCells && r.pendingCells.length > 0) {
           const chunk = r.pendingCells.slice(0, PHEROMONE_UPLOAD_CHUNK);
+          const dirChunk =
+            r.pendingDirs && r.pendingDirs.length === r.pendingCells.length
+              ? r.pendingDirs.slice(0, PHEROMONE_UPLOAD_CHUNK)
+              : undefined;
           let res: { accepted: number; pioneer: number };
           try {
-            res = await this.sync.submitPheromoneCells(chunk, r.quality, r.depositedCells ? 1 : 0, {
-              rideId: r.id,
-              movingSec: Math.round(r.movingTimeSec),
-              distanceM: Math.round(r.distanceM),
-            });
+            res = await this.sync.submitPheromoneCells(
+              chunk,
+              r.quality,
+              r.depositedCells ? 1 : 0,
+              { rideId: r.id, movingSec: Math.round(r.movingTimeSec), distanceM: Math.round(r.distanceM) },
+              dirChunk
+            );
           } catch (err) {
             // Blocco rifiutato perché non sembra un percorso: non lo si riprova all'infinito
             if (err instanceof ServerRefusal && err.code === 'implausible') {
@@ -1348,6 +1356,7 @@ export class AppController {
             } else throw err;
           }
           r.pendingCells = r.pendingCells.slice(chunk.length);
+          if (r.pendingDirs) r.pendingDirs = r.pendingDirs.slice(chunk.length);
           r.depositedCells = (r.depositedCells || 0) + res.accepted;
           r.pioneerCells = (r.pioneerCells || 0) + res.pioneer;
           totalCells += res.accepted;
@@ -1355,6 +1364,7 @@ export class AppController {
           if (r.pendingCells.length === 0) {
             r.status = 'deposited';
             delete r.pendingCells;
+            delete r.pendingDirs;
           }
           await localStore.saveRide(r);
         }
@@ -1381,6 +1391,45 @@ export class AppController {
       this.updateRidesBadge();
       if (this.activeTab === 'rides') this.renderSheetContent();
       if (totalCells > 0) this.refreshPheromones();
+    }
+    void this.backfillDirections();
+  }
+
+  private backfilling = false;
+
+  /**
+   * Le uscite inviate prima che esistesse il verso di percorrenza: si manda il verso dalle tracce
+   * rimaste sul telefono (il server aggiorna solo il verso, non il peso). Una volta per uscita.
+   */
+  private async backfillDirections(): Promise<void> {
+    if (this.backfilling || this.uploading || this.sync.mode !== 'remote' || !navigator.onLine) return;
+    const todo = this.rides.filter((r) => r.status === 'deposited' && !r.directionsSent && r.points.length > 1);
+    if (todo.length === 0) return;
+    this.backfilling = true;
+    let updated = 0;
+    try {
+      for (const r of todo) {
+        const { cells, dirs } = trackToDirectedCells(cleanTrack(r.points), this.settings.endpointTrimMeters);
+        for (let i = 0; i < cells.length; i += PHEROMONE_UPLOAD_CHUNK) {
+          try {
+            updated += await this.sync.submitDirections(
+              cells.slice(i, i + PHEROMONE_UPLOAD_CHUNK),
+              dirs.slice(i, i + PHEROMONE_UPLOAD_CHUNK),
+              r.quality
+            );
+          } catch (err) {
+            if (err instanceof ServerRefusal && err.code === 'implausible') continue;
+            throw err; // limite giornaliero o rete: si riprova un'altra volta
+          }
+        }
+        r.directionsSent = true;
+        await localStore.saveRide(r);
+      }
+    } catch {
+      // si riprova al prossimo avvio
+    } finally {
+      this.backfilling = false;
+      if (updated > 0) this.refreshPheromones();
     }
   }
 

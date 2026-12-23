@@ -4,7 +4,7 @@ import type {
   PheromoneCell,
   PoiCategory,
 } from '../core/types';
-import { aggregateCells, filterCellsInBBox } from '../core/pheromones';
+import { aggregateCells, filterCellsInBBox, parseDirections } from '../core/pheromones';
 import { PHEROMONE_COARSE_RES, PHEROMONE_H3_RES } from '../core/privacy';
 import { localStore } from '../storage/db';
 import { signNonce } from './identity';
@@ -95,7 +95,15 @@ export interface SyncAdapter {
    * Invia AL MASSIMO `PHEROMONE_UPLOAD_CHUNK` celle: per tracce lunghe chiamare a blocchi.
    * `chunkIndex` = 0 per il primo blocco di un'uscita (conta come una uscita in classifica).
    */
-  submitPheromoneCells(h3Cells: string[], quality?: number, chunkIndex?: number, ride?: RideMeta): Promise<DepositResult>;
+  submitPheromoneCells(
+    h3Cells: string[],
+    quality?: number,
+    chunkIndex?: number,
+    ride?: RideMeta,
+    dirs?: number[]
+  ): Promise<DepositResult>;
+  /** Verso di percorrenza per un'uscita già inviata senza (non cambia il peso). */
+  submitDirections(h3Cells: string[], dirs: number[], quality?: number): Promise<number>;
   fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard>;
   setAlias(alias: string): Promise<string>;
   fetchPois(bbox?: BBox): Promise<CommunityPoi[]>;
@@ -119,6 +127,10 @@ export class LocalOnlySyncAdapter implements SyncAdapter {
   async submitPheromoneCells(h3Cells: string[], quality = 1): Promise<DepositResult> {
     await localStore.depositLocalCells(h3Cells, quality);
     return { accepted: h3Cells.length, pioneer: 0 };
+  }
+
+  async submitDirections(): Promise<number> {
+    return 0;
   }
 
   async fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard> {
@@ -222,7 +234,14 @@ export class CloudflareSyncAdapter implements SyncAdapter {
     try {
       const res2 = await fetch(this.endpoint(`/api/pheromones?${params.toString()}`));
       if (!res2.ok) throw new Error(`Lettura feromoni fallita (${res2.status})`);
-      const data = (await res2.json()) as { cells: PheromoneCell[] };
+      const raw = (await res2.json()) as { cells: Array<PheromoneCell & { dir?: string }> };
+      // Verso di percorrenza: "settore:percento,…" → quote per settore
+      const data = {
+        cells: raw.cells.map(({ dir, ...c }) => {
+          const dirs = parseDirections(dir);
+          return dirs ? { ...c, dirs } : c;
+        }),
+      };
       // In cache solo il dettaglio: l'aggregato si ricalcola dalle celle fini
       if (res === PHEROMONE_H3_RES) await localStore.upsertPheromoneCells(data.cells);
       return data.cells;
@@ -233,7 +252,13 @@ export class CloudflareSyncAdapter implements SyncAdapter {
     }
   }
 
-  async submitPheromoneCells(h3Cells: string[], quality = 1, chunkIndex = 0, ride?: RideMeta): Promise<DepositResult> {
+  async submitPheromoneCells(
+    h3Cells: string[],
+    quality = 1,
+    chunkIndex = 0,
+    ride?: RideMeta,
+    dirs?: number[]
+  ): Promise<DepositResult> {
     if (h3Cells.length > PHEROMONE_UPLOAD_CHUNK) {
       throw new Error(`Troppe celle in un solo invio (${h3Cells.length} > ${PHEROMONE_UPLOAD_CHUNK})`);
     }
@@ -244,12 +269,30 @@ export class CloudflareSyncAdapter implements SyncAdapter {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ cells: h3Cells, quality, chunkIndex, ...(ride ?? {}) }),
+      body: JSON.stringify({
+        cells: h3Cells,
+        ...(dirs && dirs.length === h3Cells.length ? { dirs } : {}),
+        quality,
+        chunkIndex,
+        ...(ride ?? {}),
+      }),
     });
     if (!res.ok) throw await refusal(res, 'Invio feromoni fallito');
     const data = (await res.json()) as DepositResult;
     await localStore.depositLocalCells(h3Cells, quality);
     return { accepted: data.accepted ?? 0, pioneer: data.pioneer ?? 0 };
+  }
+
+  async submitDirections(h3Cells: string[], dirs: number[], quality = 1): Promise<number> {
+    const token = await this.ensureToken();
+    const res = await fetch(this.endpoint('/api/pheromones/directions'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ cells: h3Cells, dirs, quality }),
+    });
+    if (!res.ok) throw await refusal(res, 'Invio del verso fallito');
+    const data = (await res.json()) as { updated?: number };
+    return data.updated ?? 0;
   }
 
   async fetchLeaderboard(period: LeaderboardPeriod): Promise<Leaderboard> {

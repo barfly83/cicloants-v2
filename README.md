@@ -41,6 +41,8 @@ punteggio = (1 − α) · punteggio_distanza + α · punteggio_feromoni
 
 **Le tracce non vengono agganciate alle strade.** Marciapiedi, contromano, rampe e scorciatoie che le mappe ufficiali non conoscono sono proprio l'informazione da raccogliere.
 
+**I feromoni hanno un verso.** Ogni cella ricorda in che verso è stata attraversata (8 settori da 45°): un contromano pedalato solo al ritorno non viene proposto all'andata. Le celle senza verso (depositi vecchi) valgono nei due versi.
+
 ### ⚠️ Evaporazione spenta (fase di costruzione mappa)
 
 Per ora i feromoni **non evaporano**: serve accumulare tracce su tutta la mappa finché la comunità è piccola. **Prima della produzione va riaccesa** in due punti con lo stesso valore:
@@ -60,7 +62,7 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
   - Fix GPS imprecisi scartati, tratti in auto o in treno tagliati.
   - A fine uscita scegli: **deposita feromoni** (con valutazione), **tieni privata** o **elimina**. L'invio è a blocchi e riprende da solo quando torna la rete.
 - **Mappa**:
-  - da vicino, nastro colorato di celle da 11 m lungo i passaggi reali;
+  - da vicino, nastro colorato di celle da 11 m lungo i passaggi reali, con la punta nel verso di percorrenza dove la cella è pedalata in un solo verso;
   - da lontano, esagoni aggregati (lato ~76 m); dallo zoom 13 le celle vere;
   - in viola, le **piste ciclabili ufficiali** di OpenStreetMap;
   - scala colori logaritmica e relativa alla zona visibile (azzurro → verde → arancio → rosso).
@@ -73,7 +75,7 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
 ## Privacy
 
 - Nessun account: l'identità è una chiave **ECDSA P-256** generata sul telefono; la chiave privata non lascia mai il dispositivo.
-- La traccia completa **resta sul telefono**. Al server arrivano solo le celle attraversate, in ordine alfabetico (non cronologico), **dopo aver tagliato i primi e gli ultimi 300 m**.
+- La traccia completa **resta sul telefono**. Al server arrivano solo le celle attraversate, con il verso di percorrenza, in ordine alfabetico (non cronologico), **dopo aver tagliato i primi e gli ultimi 300 m**.
 - Per la classifica il server conserva solo **totali per pseudonimo**.
 - Per poter annullare i feromoni finti, il server ricorda **per 30 giorni** quali celle sono arrivate da quale profilo anonimo; poi la riga si cancella. Nessun IP viene salvato: i limiti per rete usano un'impronta cifrata che cambia ogni giorno (dettagli in [docs/moderazione.md](docs/moderazione.md)).
 - Contatti SOS, bozze POI e storico delle uscite restano in `IndexedDB` sul dispositivo.

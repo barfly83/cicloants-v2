@@ -1290,7 +1290,11 @@ details.more > * + * { margin-top: 8px; }
 
 /* Pedala sempre in primo piano: la barra sta sopra il pannello, che lascia spazio al cerchio */
 .tab-bar { z-index: 17; }
-.sheet-body { padding-bottom: 30px; }
+/* Il cerchio di Pedala sporge ~32 px sopra la barra, dentro il pannello: l'area che scorre finisce
+   sopra il cerchio (fascia fissa in fondo), così nessun pulsante ci finisce sotto, a qualunque scorrimento */
+.sheet { padding-bottom: 34px; }
+.sheet.sheet-peek { padding-bottom: 0; }
+.sheet-body { padding-bottom: 16px; }
 
 /* Titolo uscita con matita per rinominare */
 .ride-title-row { display: flex; align-items: center; gap: 4px; min-width: 0; }

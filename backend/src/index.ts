@@ -8,6 +8,7 @@ import {
 import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 import { plausibleRideSpeedKmh } from './stats';
+import { DIR_COLUMNS, eachDir, readMasks, withDirection } from './directions';
 import {
   DAILY_CELLS_GLOBAL,
   DAILY_CELLS_NEW_IDENTITY,
@@ -271,12 +272,13 @@ export default {
 
         if (!bbox) {
           const rows = await env.DB.prepare(
-            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt
+            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt,
+                    weight AS raw, ${DIR_COLUMNS}
              FROM pheromone_cells WHERE res = ? ORDER BY updated_at DESC LIMIT 4000`
           )
             .bind(rate, now, now, FINE_RES)
-            .all();
-          return json({ cells: rows.results || [] }, env);
+            .all<Record<string, unknown>>();
+          return json({ cells: (rows.results || []).map(withDirection) }, env);
         }
 
         if (res === FINE_RES) {
@@ -285,14 +287,16 @@ export default {
             return json({ error: 'Zona troppo ampia per il dettaglio: usa res=10' }, env, 400);
           }
           const rows = await env.DB.prepare(
-            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt
+            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt,
+                    weight AS raw, ${DIR_COLUMNS}
              FROM pheromone_cells
              WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
              ORDER BY weight DESC LIMIT 15000`
           )
             .bind(rate, now, now, FINE_RES, bbox.s, bbox.n, bbox.w, bbox.e)
-            .all();
-          return json({ cells: rows.results || [] }, env);
+            .all<Record<string, unknown>>();
+          // Verso di percorrenza per cella ("settore:percento"), solo dove è noto
+          return json({ cells: (rows.results || []).map(withDirection) }, env);
         }
 
         const rows = await env.DB.prepare(
@@ -322,6 +326,7 @@ export default {
 
         const body = await readJson<{
           cells?: unknown;
+          dirs?: unknown;
           quality?: unknown;
           chunkIndex?: unknown;
           rideId?: unknown;
@@ -350,9 +355,11 @@ export default {
         }
 
         const now = Date.now();
+        // Verso di percorrenza: maschera di bit dei settori (0 = sconosciuto, app non aggiornate)
+        const masks = readMasks(body.cells, body.dirs);
         const located = validCells.map((h) => {
           const [lat, lng] = cellToLatLng(h);
-          return { h, lat, lng, p: cellToParent(h, COARSE_RES) };
+          return { h, lat, lng, p: cellToParent(h, COARSE_RES), m: masks.get(h) ?? 0 };
         });
 
         // Anti-abuso 1: una traccia vera è fatta di celle contigue, non di celle sparse
@@ -412,14 +419,17 @@ export default {
 
         // Un'unica query per tutte le celle (D1 free: max 50 query per richiesta).
         // Il vecchio peso viene fatto evaporare PRIMA di sommare il nuovo passaggio.
+        // Il peso conta una volta per cella; il verso va nei settori della maschera.
+        const decay = 'pow(1 - ?5, max(0, excluded.updated_at - pheromone_cells.updated_at) / 3600000.0)';
         await env.DB.prepare(
-          `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3)
-           SELECT json_extract(value, '$.h'), ?, 1, ?, json_extract(value, '$.lat'), json_extract(value, '$.lng'), ?,
-                  json_extract(value, '$.p')
-           FROM json_each(?) WHERE true
+          `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3, ${DIR_COLUMNS})
+           SELECT json_extract(value, '$.h'), ?1, 1, ?2, json_extract(value, '$.lat'), json_extract(value, '$.lng'), ?3,
+                  json_extract(value, '$.p'),
+                  ${eachDir((_, k) => `?1 * ((json_extract(value, '$.m') >> ${k}) & 1)`)}
+           FROM json_each(?4) WHERE true
            ON CONFLICT(h3) DO UPDATE SET
-             weight = pheromone_cells.weight * pow(1 - ?, max(0, excluded.updated_at - pheromone_cells.updated_at) / 3600000.0)
-                      + excluded.weight,
+             weight = pheromone_cells.weight * ${decay} + excluded.weight,
+             ${eachDir((c) => `${c} = pheromone_cells.${c} * ${decay} + excluded.${c}`)},
              reports_count = pheromone_cells.reports_count + 1,
              updated_at = excluded.updated_at`
         )
@@ -457,8 +467,8 @@ export default {
         const movingSec = Number(body.movingSec);
         const distanceM = Number(body.distanceM);
         await env.DB.prepare(
-          `INSERT INTO deposit_log (public_key_hash, created_at, quality, cells, pioneer, ride_id, moving_sec, distance_m)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO deposit_log (public_key_hash, created_at, quality, cells, pioneer, ride_id, moving_sec, distance_m, dirs)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
           .bind(
             session.sub,
@@ -468,7 +478,8 @@ export default {
             pioneer,
             rideId,
             Number.isFinite(movingSec) && movingSec > 0 ? Math.min(movingSec, 86_400) : null,
-            Number.isFinite(distanceM) && distanceM > 0 ? Math.min(distanceM, 1_000_000) : null
+            Number.isFinite(distanceM) && distanceM > 0 ? Math.min(distanceM, 1_000_000) : null,
+            located.some((c) => c.m) ? JSON.stringify(located.map((c) => c.m)) : null
           )
           .run();
 
@@ -497,6 +508,51 @@ export default {
           .catch(() => {});
 
         return json({ accepted: validCells.length, pioneer }, env, 201);
+      }
+
+      // 4b) Verso per le uscite inviate prima che esistesse: il telefono rimanda le celle dell'uscita
+      //     con il verso; si aggiorna SOLO il verso delle celle già esistenti (il peso non cambia,
+      //     e un settore non può superare il peso della cella). Un'uscita una volta sola (lo ricorda il telefono).
+      if (path === '/api/pheromones/directions' && request.method === 'POST') {
+        const session = await verifySessionToken(request.headers.get('Authorization'), env.JWT_SECRET);
+        if (!session) return json({ error: 'Non autenticato' }, env, 401);
+        const allowed = await checkRateLimit(env.DB, `dirs:${session.sub}`, 60);
+        if (!allowed) return json({ error: 'Limite orario raggiunto' }, env, 429);
+        const who = await identityStatus(env.DB, session.sub);
+        if (!who || who.banned) return json({ error: BANNED_MSG, code: 'banned' }, env, 403);
+
+        const body = await readJson<{ cells?: unknown; dirs?: unknown; quality?: unknown }>(request);
+        if (!body || !Array.isArray(body.cells) || !Array.isArray(body.dirs)) {
+          return json({ error: 'cells e dirs devono essere array' }, env, 400);
+        }
+        if (body.cells.length > MAX_CELLS_PER_UPLOAD) {
+          return json({ error: `Massimo ${MAX_CELLS_PER_UPLOAD} celle per invio` }, env, 413);
+        }
+        const quality = Math.max(0.5, Math.min(1.5, Number(body.quality) || 1));
+        const masks = readMasks(body.cells, body.dirs);
+        const located = Array.from(masks.entries())
+          .filter(([h, m]) => m > 0 && H3_INDEX_RE.test(h) && isValidCell(h) && getResolution(h) === FINE_RES)
+          .map(([h, m]) => {
+            const [lat, lng] = cellToLatLng(h);
+            return { h, lat, lng, m };
+          });
+        if (located.length === 0) return json({ updated: 0 }, env);
+        if (!isPlausibleTrack(located)) {
+          return json({ error: 'Traccia non plausibile.', code: 'implausible' }, env, 422);
+        }
+        const now = Date.now();
+        const mine = await consumeDaily(env.DB, `dirs:${session.sub}`, located.length, DAILY_CELLS_PER_IDENTITY, now);
+        if (!mine.ok) return json({ error: 'Limite giornaliero raggiunto: riprova domani.', code: 'daily_identity' }, env, 429);
+
+        const res = await env.DB.prepare(
+          `UPDATE pheromone_cells
+           SET ${eachDir((c, k) => `${c} = min(weight, ${c} + ?1 * ((x.m >> ${k}) & 1))`)}
+           FROM (SELECT json_extract(value, '$.h') AS h, json_extract(value, '$.m') AS m FROM json_each(?2)) AS x
+           WHERE pheromone_cells.h3 = x.h`
+        )
+          .bind(quality, JSON.stringify(located.map(({ h, m }) => ({ h, m }))))
+          .run();
+        return json({ updated: res.meta?.changes ?? 0 }, env);
       }
 
       // 4b) Classifica anonima delle formiche cicliste (?period=all|month)
@@ -759,10 +815,10 @@ export default {
           let reverted = 0;
           if (body.revert === true) {
             const logs = await env.DB.prepare(
-              'SELECT id, created_at, quality, cells FROM deposit_log WHERE public_key_hash = ? ORDER BY id LIMIT 12'
+              'SELECT id, created_at, quality, cells, dirs FROM deposit_log WHERE public_key_hash = ? ORDER BY id LIMIT 12'
             )
               .bind(hash)
-              .all<{ id: number; created_at: number; quality: number; cells: string }>();
+              .all<{ id: number; created_at: number; quality: number; cells: string; dirs: string | null }>();
             for (const log of logs.results ?? []) {
               // Celle passate solo da questo profilo: si tolgono; le altre perdono il suo contributo
               await env.DB.prepare(
@@ -770,13 +826,20 @@ export default {
               )
                 .bind(log.cells)
                 .run();
+              // Peso e versi di quel deposito, con l'evaporazione avvenuta da allora
+              const cellList = JSON.parse(log.cells) as string[];
+              const maskList = log.dirs ? (JSON.parse(log.dirs) as number[]) : [];
+              const pairs = JSON.stringify(cellList.map((h, i) => ({ h, m: maskList[i] ?? 0 })));
+              const dec = '?1 * pow(1 - ?2, max(0, ?3 - ?4) / 3600000.0)';
               await env.DB.prepare(
                 `UPDATE pheromone_cells
-                 SET weight = max(0, weight - ? * pow(1 - ?, max(0, ? - ?) / 3600000.0)),
+                 SET weight = max(0, weight - ${dec}),
+                     ${eachDir((c, k) => `${c} = max(0, ${c} - ${dec} * ((x.m >> ${k}) & 1))`)},
                      reports_count = reports_count - 1
-                 WHERE h3 IN (SELECT value FROM json_each(?))`
+                 FROM (SELECT json_extract(value, '$.h') AS h, json_extract(value, '$.m') AS m FROM json_each(?5)) AS x
+                 WHERE pheromone_cells.h3 = x.h`
               )
-                .bind(log.quality, evaporationRate(env), now, log.created_at, log.cells)
+                .bind(log.quality, evaporationRate(env), now, log.created_at, pairs)
                 .run();
               await env.DB.prepare('DELETE FROM deposit_log WHERE id = ?').bind(log.id).run();
               reverted++;

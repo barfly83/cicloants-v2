@@ -188,7 +188,7 @@ export const localStore = {
           const prev = req.result as PheromoneCell | undefined;
           store.put(
             prev
-              ? { h3, weight: prev.weight + quality, reportsCount: prev.reportsCount + 1, updatedAt: now }
+              ? { ...prev, weight: prev.weight + quality, reportsCount: prev.reportsCount + 1, updatedAt: now }
               : { h3, weight: quality, reportsCount: 1, updatedAt: now }
           );
         };

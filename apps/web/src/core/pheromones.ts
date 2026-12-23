@@ -1,5 +1,6 @@
 import { cellToLatLng, cellToParent, getResolution, gridDisk, gridDiskDistances, latLngToCell } from 'h3-js';
-import { PHEROMONE_H3_RES } from './privacy';
+import { bearingDeg } from './geo';
+import { DIRECTION_BINS, PHEROMONE_H3_RES } from './privacy';
 import { densify } from './track';
 import type { LatLng, PheromoneCell, PlannedRoute } from './types';
 
@@ -108,15 +109,19 @@ export function scoreRoutePheromones(
   let total = 0;
   let count = 0;
 
-  for (const pt of densify(coordinates, 8)) {
+  const pts = densify(coordinates, 8);
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i];
     const h3 = latLngToCell(pt.lat, pt.lng, PHEROMONE_H3_RES);
     if (seen.has(h3)) continue;
     seen.add(h3);
     count++;
+    // Verso del percorso in questo punto: conta solo il feromone depositato andando così
+    const heading = bearingDeg(pts[Math.max(0, i - 2)], pts[Math.min(pts.length - 1, i + 2)]);
     let best = 0;
     for (const n of gridDisk(h3, 1)) {
       const cell = cellsMap.get(n);
-      if (cell) best = Math.max(best, decayedWeight(cell, nowMs));
+      if (cell) best = Math.max(best, decayedWeight(cell, nowMs) * directionFactor(cell.dirs, heading));
     }
     total += normalizeIntensity(best, reference);
   }
@@ -191,4 +196,89 @@ export function smoothDisplayCells(cells: DisplayCell[], passes = 2, ring = 2): 
     });
   }
   return cur;
+}
+
+/**
+ * Verso di percorrenza (vedi `PheromoneCell.dirs`).
+ *
+ * Una strada pedalata sempre in un verso (es. un contromano usato solo al ritorno) non deve
+ * diventare "scia" nel verso opposto. Il server manda per ogni cella le quote per settore come
+ * testo compatto "settore:percento,…" (es. "2:90,6:10").
+ */
+export function parseDirections(dir: unknown): number[] | undefined {
+  if (typeof dir !== 'string' || dir === '') return undefined;
+  const out = new Array<number>(DIRECTION_BINS).fill(0);
+  let any = false;
+  for (const part of dir.split(',')) {
+    const [k, v] = part.split(':').map(Number);
+    if (Number.isInteger(k) && k >= 0 && k < DIRECTION_BINS && v > 0) {
+      out[k] = Math.min(1, v / 100);
+      any = true;
+    }
+  }
+  return any ? out : undefined;
+}
+
+/** Quota del peso che non ha un verso noto (passaggi registrati prima del verso). */
+function unknownShare(dirs: number[]): number {
+  return Math.max(0, 1 - dirs.reduce((n, x) => n + x, 0));
+}
+
+function angleDiff(a: number, b: number): number {
+  const d = Math.abs((((a - b) % 360) + 360) % 360);
+  return d > 180 ? 360 - d : d;
+}
+
+/**
+ * Quanto vale la cella per chi la attraversa andando verso `headingDeg` (0..1): 1 se tutti i
+ * passaggi noti vanno in quel verso (o il verso è sconosciuto), 0 se vanno tutti nel verso
+ * opposto. I settori vicini contano in proporzione (45° di scarto = metà), così curve e incroci
+ * non sono puniti.
+ */
+export function directionFactor(dirs: number[] | undefined, headingDeg: number): number {
+  if (!dirs) return 1;
+  let f = unknownShare(dirs);
+  for (let k = 0; k < DIRECTION_BINS; k++) {
+    if (dirs[k] > 0) f += dirs[k] * Math.max(0, 1 - angleDiff(headingDeg, k * 45) / 90);
+  }
+  return Math.min(1, f);
+}
+
+/**
+ * Verso prevalente di una cella (gradi, 0 = nord) se è percorsa quasi solo in un verso
+ * (almeno il 75% del peso entro 45°), altrimenti null: doppio senso o verso sconosciuto.
+ */
+export function dominantBearing(dirs: number[] | undefined): number | null {
+  if (!dirs) return null;
+  let best = 0;
+  for (let k = 1; k < DIRECTION_BINS; k++) if (dirs[k] > dirs[best]) best = k;
+  const prev = (best + DIRECTION_BINS - 1) % DIRECTION_BINS;
+  const next = (best + 1) % DIRECTION_BINS;
+  const share = dirs[best] + dirs[prev] + dirs[next];
+  if (share < 0.75) return null;
+  // Media tra i settori vicini, pesata
+  let x = 0;
+  let y = 0;
+  for (const k of [prev, best, next]) {
+    const r = (k * 45 * Math.PI) / 180;
+    x += Math.sin(r) * dirs[k];
+    y += Math.cos(r) * dirs[k];
+  }
+  return ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+}
+
+/** Somma i versi di più celle, pesati per il loro peso (per le celle grandi del corridoio). */
+export function mergeDirections(parts: Array<{ weight: number; dirs?: number[] }>): number[] | undefined {
+  let total = 0;
+  const acc = new Array<number>(DIRECTION_BINS).fill(0);
+  let any = false;
+  for (const p of parts) {
+    if (!(p.weight > 0)) continue;
+    total += p.weight;
+    if (!p.dirs) continue;
+    any = true;
+    for (let k = 0; k < DIRECTION_BINS; k++) acc[k] += p.dirs[k] * p.weight;
+  }
+  if (!any || total <= 0) return undefined;
+  return acc.map((v) => v / total);
 }
