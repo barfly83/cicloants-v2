@@ -182,7 +182,7 @@ export class AppController {
     this.updateSyncBadge();
     this.updateRidesBadge();
     this.renderRadioStations(FALLBACK_STATIONS);
-    this.openSheet('plan');
+    // All'avvio si vede solo la mappa: il pannello di Pianifica si apre toccando "Pianifica" in basso
 
     void this.centerOnUserIfAllowed();
     if (!this.settings.onboardingDone) {
@@ -282,7 +282,9 @@ export class AppController {
         }
         return;
       }
-      if (this.activeTab === 'plan') {
+      // A pannello chiuso (come all'avvio) toccare la mappa imposta il punto e apre Pianifica
+      const sheetClosed = document.getElementById('sheet')!.classList.contains('hidden');
+      if (this.activeTab === 'plan' || sheetClosed) {
         const picking = this.pickingEndpoint;
         if (typeof picking === 'number' && this.vias[picking]) {
           this.vias[picking].point = pos;
@@ -301,7 +303,8 @@ export class AppController {
           this.toast('Destinazione B impostata. Premi "Calcola percorso".');
         }
         this.updatePlanMarkers();
-        this.renderSheetContent();
+        if (sheetClosed || this.activeTab !== 'plan') this.openSheet('plan');
+        else this.renderSheetContent();
       }
     };
 
