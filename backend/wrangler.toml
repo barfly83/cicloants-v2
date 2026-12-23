@@ -4,6 +4,8 @@ compatibility_date = "2024-11-01"
 
 [vars]
 ALLOWED_ORIGIN = "*"
+# Repository privato dove arrivano i messaggi del modulo di contatto del sito (token: secret GITHUB_CONTACT_TOKEN)
+CONTACT_REPO = "cicloants/messaggi"
 # ⚠️ EVAPORAZIONE FEROMONI SPENTA: in fase di costruzione mappa vogliamo accumulare tracce ovunque.
 # PRIMA DELLA PRODUZIONE impostare "0.001" (dimezzamento ~29 giorni) E riaccendere
 # EVAPORATION_ENABLED in apps/web/src/core/pheromones.ts. Vedi docs/teoria.md § Evaporazione.

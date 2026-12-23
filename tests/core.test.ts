@@ -521,6 +521,7 @@ test('disegno della scia: una strada dritta non fa più zigzag', () => {
 import { directionFactor, dominantBearing, parseDirections } from '../apps/web/src/core/pheromones';
 import { headingToBin, trackToDirectedCells } from '../apps/web/src/core/privacy';
 import { directionText, readMasks } from '../backend/src/directions';
+import { checkContact, contactIssue } from '../backend/src/contact';
 
 test('verso: le celle di una traccia verso est hanno il settore est, al ritorno il settore ovest', () => {
   const east: { lat: number; lng: number }[] = [];
@@ -616,4 +617,22 @@ test('contromano: conta i metri contro il senso unico, non quelli nel verso gius
   // Attraversare la strada non è contromano
   const across = [{ lat: 41.8895, lng: 12.495 }, { lat: 41.8905, lng: 12.495 }];
   assert.equal(contraflowMeters([across], [way]), 0);
+});
+
+test('contact form: spam traps, validation and safe issue text', () => {
+  const ok = { topic: 'idea', message: 'Ciao @tuttɜ, idea per la #3 strada', name: 'Ann', reply: 'ann@example.org', elapsedMs: 9000 };
+  assert.deepEqual(checkContact({ ...ok, website: 'http://spam' }), { ok: true, spam: true });
+  assert.deepEqual(checkContact({ ...ok, elapsedMs: 500 }), { ok: true, spam: true });
+  const short = checkContact({ ...ok, message: 'ciao' });
+  assert.equal(short.ok, false);
+  const good = checkContact({ ...ok, topic: 'boh' });
+  assert.ok(good.ok && !good.spam);
+  if (good.ok && !good.spam) {
+    assert.equal(good.value.topic, 'altro');
+    const issue = contactIssue(good.value);
+    assert.ok(!/@tutt/.test(issue.body), 'le menzioni sono disinnescate');
+    assert.ok(!/#3/.test(issue.body));
+    assert.ok(issue.title.startsWith('[Altro] '));
+    assert.ok(issue.body.includes('ann'));
+  }
 });

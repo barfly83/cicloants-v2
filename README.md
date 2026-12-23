@@ -116,3 +116,11 @@ Vedi [docs/architettura.md](docs/architettura.md).
 ## Storia
 
 La prima versione (vanilla JS + Leaflet + Supabase) è su [barfly83/cicloants](https://github.com/barfly83/cicloants). I suoi feromoni (13 uscite, aprile 2026) sono stati convertiti nel formato attuale con [`scripts/import-v1.ts`](scripts/import-v1.ts), applicando le stesse regole di privacy di oggi.
+
+## Licenza
+
+CicloAnts è software libero, rilasciato con licenza **[GNU Affero General Public License v3.0](LICENSE)** (AGPL-3.0 o successive). Puoi usarlo, studiarlo, modificarlo e ridistribuirlo. Se ne pubblichi una versione modificata, anche solo come sito o servizio online, devi rendere disponibile il codice con la stessa licenza.
+
+## Contatti
+
+Segnalazioni, idee e collaborazioni sono benvenute: scrivi dal modulo su **[cicloants.github.io](https://cicloants.github.io/#contatti)** oppure apri una [issue](https://github.com/cicloants/cicloants/issues).

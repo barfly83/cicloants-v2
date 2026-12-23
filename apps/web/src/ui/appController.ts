@@ -1852,7 +1852,8 @@ export class AppController {
 
   private renderInfoSheet(body: HTMLElement): void {
     body.innerHTML = `<article class="md">${renderMarkdown(teoriaMd)}</article>
-      <p class="hint">Questo testo è anche su GitHub: <a href="https://github.com/cicloants/cicloants/blob/main/docs/teoria.md" target="_blank" rel="noopener">docs/teoria.md</a>.</p>`;
+      <p class="hint">Questo testo è anche su GitHub: <a href="https://github.com/cicloants/cicloants/blob/main/docs/teoria.md" target="_blank" rel="noopener">docs/teoria.md</a>.</p>
+      <p class="hint">CicloAnts è software libero, con licenza <a href="https://github.com/cicloants/cicloants/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>: il codice è su <a href="https://github.com/cicloants/cicloants" target="_blank" rel="noopener">GitHub</a>, e chi ne pubblica una versione modificata deve condividerne il codice. Per segnalazioni, idee o collaborazioni: <a href="https://cicloants.github.io/#contatti" target="_blank" rel="noopener">scrivici</a>.</p>`;
   }
 
   // ── Profilo ──

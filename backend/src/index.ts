@@ -9,6 +9,7 @@ import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 import { plausibleRideSpeedKmh } from './stats';
 import { DIR_COLUMNS, eachDir, readMasks, withDirection } from './directions';
+import { DAILY_CONTACT_GLOBAL, DAILY_CONTACT_PER_NET, checkContact, sendContactIssue } from './contact';
 import { COARSE_TILE_PER_DEG, FINE_TILE_PER_DEG, coarseTile, fineTile, tilesInBBox } from './tiles';
 import {
   DAILY_CELLS_GLOBAL,
@@ -148,6 +149,29 @@ export default {
     try {
       if (path === '/api/health' && request.method === 'GET') {
         return json({ ok: true, service: 'cicloants-api-v2', zeroPii: true }, env);
+      }
+
+      // Modulo di contatto del sito: il messaggio diventa una issue in un repository GitHub privato
+      if (path === '/api/contact' && request.method === 'POST') {
+        if (!env.GITHUB_CONTACT_TOKEN || !env.CONTACT_REPO || !env.JWT_SECRET) {
+          return json({ error: 'Il modulo di contatto non è ancora attivo. Riprova più tardi.' }, env, 503);
+        }
+        const body = await readJson<Record<string, unknown>>(request);
+        if (!body) return json({ error: 'Richiesta non valida' }, env, 400);
+        const check = checkContact(body);
+        if (!check.ok) return json({ error: check.error }, env, 400);
+        if (check.spam) return json({ ok: true }, env); // trappola: nessun inoltro, nessun indizio
+        const now = Date.now();
+        const net = await networkTag(request, env.JWT_SECRET, now);
+        if (net && !(await consumeDaily(env.DB, `contact:${net}`, 1, DAILY_CONTACT_PER_NET, now)).ok) {
+          return json({ error: 'Hai già scritto diversi messaggi oggi: riprova domani.' }, env, 429);
+        }
+        if (!(await consumeDaily(env.DB, 'contact:all', 1, DAILY_CONTACT_GLOBAL, now)).ok) {
+          return json({ error: 'Oggi sono arrivati molti messaggi: riprova domani.' }, env, 429);
+        }
+        const sent = await sendContactIssue(env.CONTACT_REPO, env.GITHUB_CONTACT_TOKEN, check.value);
+        if (!sent) return json({ error: 'Invio non riuscito. Riprova tra qualche minuto.' }, env, 502);
+        return json({ ok: true }, env);
       }
 
       if (!env.JWT_SECRET && (path.startsWith('/api/auth/') || request.method === 'POST')) {
