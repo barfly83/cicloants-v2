@@ -241,6 +241,35 @@ function pathLength(pts: LatLng[]): number {
  * raccordati da tratti su strada. Vuoto se non c'è una scia utile.
  */
 export function colonyPlan(from: LatLng, to: LatLng, cells: PheromoneCell[], now = Date.now()): ColonyLeg[] {
+  const forward = colonyPlanOneWay(from, to, cells, now);
+  if (forward.length || cells.length === 0) return forward;
+  // La ricerca non è simmetrica: andando da A a B può farsi attirare da pezzetti di scia pedalati
+  // proprio in quel verso ma troppo corti per contare, e perdere una scia buona poco più in là.
+  // Si prova allora da B ad A e si usa quel piano al contrario, se si può pedalare anche in questo verso.
+  const backward = colonyPlanOneWay(to, from, cells, now);
+  if (!backward.length) return [];
+  const legs: ColonyLeg[] = backward
+    .slice()
+    .reverse()
+    .map((l) => (l.kind === 'trail' ? { kind: 'trail', points: l.points.slice().reverse() } : { kind: 'road', from: l.to, to: l.from }));
+  return trailsRideableForward(legs, cells) ? legs : [];
+}
+
+/** Ogni cella delle scie si può pedalare nel verso dei punti (niente contromano pedalato solo all'inverso). */
+function trailsRideableForward(legs: ColonyLeg[], cells: PheromoneCell[]): boolean {
+  const dirsByCell = new Map(cells.map((c) => [c.h3, c.dirs]));
+  for (const leg of legs) {
+    if (leg.kind !== 'trail') continue;
+    for (let i = 0; i + 1 < leg.points.length; i++) {
+      const p = leg.points[i];
+      const dirs = dirsByCell.get(latLngToCell(p.lat, p.lng, PHEROMONE_H3_RES));
+      if (dirs && directionFactor(dirs, bearingDeg(p, leg.points[i + 1])) < MIN_DIRECTION) return false;
+    }
+  }
+  return true;
+}
+
+function colonyPlanOneWay(from: LatLng, to: LatLng, cells: PheromoneCell[], now: number): ColonyLeg[] {
   if (cells.length === 0) return [];
   if (haversineM(from, to) > MAX_DIRECT_M) return [];
   const trail = coarseTrail(cells, now);
