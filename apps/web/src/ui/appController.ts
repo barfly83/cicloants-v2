@@ -1849,7 +1849,7 @@ export class AppController {
 
   private renderInfoSheet(body: HTMLElement): void {
     body.innerHTML = `<article class="md">${renderMarkdown(teoriaMd)}</article>
-      <p class="hint">Questo testo è anche su GitHub: <a href="https://github.com/barfly83/cicloants-v2/blob/main/docs/teoria.md" target="_blank" rel="noopener">docs/teoria.md</a>.</p>`;
+      <p class="hint">Questo testo è anche su GitHub: <a href="https://github.com/cicloants/cicloants/blob/main/docs/teoria.md" target="_blank" rel="noopener">docs/teoria.md</a>.</p>`;
   }
 
   // ── Profilo ──
@@ -1945,7 +1945,7 @@ export class AppController {
         }</p>
         ${this.addToHomeHint()}
         <div class="btn-row">
-          ${isNativeApp() || isIOS() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
+          ${isNativeApp() || isIOS() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/cicloants/cicloants/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
           <button id="btn-replay-onboarding" class="btn-secondary">Rivedi l’introduzione</button>
         </div>
       </div>

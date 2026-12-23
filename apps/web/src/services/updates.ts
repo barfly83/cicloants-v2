@@ -5,8 +5,8 @@
  */
 import { isNativeApp } from './geoSource';
 
-const RELEASE_API = 'https://api.github.com/repos/barfly83/cicloants-v2/releases/tags/dev';
-export const RELEASE_PAGE = 'https://github.com/barfly83/cicloants-v2/releases/tag/dev';
+const RELEASE_API = 'https://api.github.com/repos/cicloants/cicloants/releases/tags/dev';
+export const RELEASE_PAGE = 'https://github.com/cicloants/cicloants/releases/tag/dev';
 const LAST_CHECK_KEY = 'cicloants.update.lastCheck';
 /**
  * A ogni apertura o ritorno in primo piano, ma non più di una volta ogni 10 minuti

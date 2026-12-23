@@ -4,7 +4,7 @@ La PWA funziona nel browser, ma **nel browser il GPS si ferma a schermo spento**
 
 ## Installare (sviluppo)
 
-1. Dal telefono apri **https://github.com/barfly83/cicloants-v2/releases/tag/dev**
+1. Dal telefono apri **https://github.com/cicloants/cicloants/releases/tag/dev**
 2. Scarica **CicloAnts-dev.apk** e aprilo. La prima volta Android chiede di consentire l'installazione da browser o file manager.
 3. Al primo **Pedala** concedi la posizione ("Mentre usi l'app") e le notifiche.
 4. Se il telefono interrompe la registrazione a schermo spento: *Impostazioni → App → CicloAnts → Batteria → Senza restrizioni*. Alcune marche (Xiaomi, Huawei, Samsung) sono particolarmente aggressive: vedi [dontkillmyapp.com](https://dontkillmyapp.com/).
@@ -34,8 +34,8 @@ Senza i secret la CI produce comunque un APK, firmato con una chiave temporanea:
 Per caricare i secret:
 
 ```bash
-base64 -w0 ~/.config/cicloants/cicloants-android.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R barfly83/cicloants-v2
-gh secret set ANDROID_KEYSTORE_PASSWORD -R barfly83/cicloants-v2 < ~/.config/cicloants/cicloants-android.password
+base64 -w0 ~/.config/cicloants/cicloants-android.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R cicloants/cicloants
+gh secret set ANDROID_KEYSTORE_PASSWORD -R cicloants/cicloants < ~/.config/cicloants/cicloants-android.password
 ```
 
 ## Compilare in locale (facoltativo)
