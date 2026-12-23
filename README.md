@@ -65,6 +65,7 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
 - **Mappa**:
   - da vicino, puntini colorati (celle da 11 m) lungo i passaggi reali, con la punta nel verso di percorrenza dove la cella è pedalata in un solo verso;
   - da lontano e all'apertura di Pianifica, esagoni aggregati (lato ~76 m); dallo zoom 15,5 le celle vere;
+  - sotto lo zoom 9, le **zone mappate**: esagoni H3 di res 6, 5 e 4 (lato ~3, ~8 e ~22 km), riassunto di tutta la mappa ricalcolato al massimo ogni 10 minuti;
   - in viola, le **piste ciclabili ufficiali** di OpenStreetMap;
   - scala colori logaritmica e relativa alla zona visibile (azzurro → giallo → arancio → rosso, leggibile anche con daltonismo rosso-verde).
 - **Pianifica**: percorsi BRouter (sicuro / equilibrato / veloce) ordinati per distanza e feromoni, avviso se la scia della colonia va contro un senso unico di OpenStreetMap, tappe intermedie, guida vocale (spenta di default, si accende dal pulsante 🔈 in Pedala), ricalcolo se esci dal percorso, export GPX.
