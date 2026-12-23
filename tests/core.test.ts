@@ -24,6 +24,8 @@ import {
   aggregateCells,
   decayedWeight,
   intensityReference,
+  displayIntensity,
+  passesEstimate,
   normalizeIntensity,
   rankRoutes,
 } from '../apps/web/src/core/pheromones';
@@ -302,6 +304,16 @@ test('intensity scale is logarithmic and relative to the visible cells', () => {
   assert.equal(normalizeIntensity(500, 8), 1);
   const one = normalizeIntensity(1, 8);
   assert.ok(one > 0.25 && one < 0.4, `1 passaggio = ${one}`);
+});
+
+test('map colours: one pass is blue, also in the coarse hexagons', () => {
+  // un passaggio solo attraversa ~7 celle da 10 m dentro un esagono di res 10
+  assert.ok(Math.abs(passesEstimate(7, PHEROMONE_COARSE_RES) - 1) < 1e-9);
+  assert.equal(passesEstimate(3, PHEROMONE_H3_RES), 3);
+  assert.equal(displayIntensity(1, 8), 0);
+  assert.ok(displayIntensity(passesEstimate(10, PHEROMONE_COARSE_RES), 8) < 0.2); // resta azzurro
+  assert.equal(displayIntensity(8, 8), 1);
+  assert.ok(displayIntensity(2, 8) > 0.3);
 });
 
 test('aggregateCells sums fine cells into coarse parents', () => {

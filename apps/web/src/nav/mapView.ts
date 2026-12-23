@@ -3,9 +3,10 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   decayedWeight,
+  displayIntensity,
   dominantBearing,
   intensityReference,
-  normalizeIntensity,
+  passesEstimate,
   smoothDisplayCells,
   type DisplayCell,
 } from '../core/pheromones';
@@ -51,7 +52,8 @@ export const FINE_PHEROMONE_MIN_ZOOM = 15.5;
  */
 export const PHEROMONE_COLOR_STOPS: Array<[number, string]> = [
   [0.0, '#38bdf8'],
-  [0.35, '#eab308'],
+  [0.15, '#38bdf8'], // un passaggio solo resta azzurro pieno anche negli esagoni
+  [0.4, '#eab308'],
   [0.7, '#f97316'],
   [1.0, '#dc2626'],
 ];
@@ -519,7 +521,15 @@ export class BikeMapView {
 
     const now = Date.now();
     const weights = cells.map((c) => decayedWeight(c, now));
-    const reference = intensityReference(weights);
+    // I colori seguono i passaggi stimati, non il peso: negli esagoni il peso somma le celle da 10 m
+    const passes = cells.map((c, i) => {
+      try {
+        return passesEstimate(weights[i], getResolution(c.h3));
+      } catch {
+        return weights[i];
+      }
+    });
+    const reference = intensityReference(passes);
 
     const fine: GeoJSON.Feature[] = [];
     const fineRaw: Array<DisplayCell & { props: Record<string, number> }> = [];
@@ -527,7 +537,7 @@ export class BikeMapView {
     cells.forEach((cell, i) => {
       try {
         const w = weights[i];
-        const intensity = normalizeIntensity(w, reference);
+        const intensity = displayIntensity(passes[i], reference);
         const props = { intensity, weight: Math.round(w * 10) / 10, passes: cell.reportsCount };
         if (getResolution(cell.h3) >= PHEROMONE_H3_RES) {
           const [lat, lng] = cellToLatLng(cell.h3);

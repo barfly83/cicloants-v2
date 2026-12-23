@@ -51,6 +51,26 @@ export function normalizeIntensity(weight: number, reference: number): number {
   return Math.max(0, Math.min(1, Math.log1p(weight) / Math.log1p(reference)));
 }
 
+/**
+ * Passaggi stimati in una cella, per i colori della mappa. Una cella grande somma le celle da 10 m
+ * che contiene, e un solo passaggio ne attraversa circa √7 per ogni livello H3 di differenza
+ * (7 dentro un esagono di res 10): senza questa divisione una strada pedalata una volta sola
+ * sembrerebbe pedalata sette volte.
+ */
+export function passesEstimate(weight: number, res: number): number {
+  return weight / Math.pow(Math.sqrt(7), Math.max(0, PHEROMONE_H3_RES - res));
+}
+
+/**
+ * Intensità per i colori della mappa (0..1), sui passaggi stimati: un passaggio solo vale 0 (azzurro),
+ * il riferimento (95° percentile del quadro, minimo 8 passaggi) vale 1 (rosso). Scala logaritmica.
+ * Diversa da normalizeIntensity, che serve al calcolo del percorso e lì un passaggio solo deve contare.
+ */
+export function displayIntensity(passes: number, reference: number): number {
+  if (passes <= 1) return 0;
+  return Math.min(1, Math.log(passes) / Math.log(Math.max(2, reference)));
+}
+
 /** Somma le celle fini nelle celle "genitore" a risoluzione più bassa (vista da lontano). */
 export function aggregateCells(cells: PheromoneCell[], resolution: number): PheromoneCell[] {
   const out = new Map<string, PheromoneCell>();

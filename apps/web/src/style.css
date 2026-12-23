@@ -843,7 +843,7 @@ input:focus, select:focus, textarea:focus {
   width: 46px;
   height: 8px;
   border-radius: 4px;
-  background: linear-gradient(90deg, #38bdf8, #eab308 35%, #f97316 70%, #dc2626);
+  background: linear-gradient(90deg, #38bdf8, #38bdf8 15%, #eab308 40%, #f97316 70%, #dc2626);
 }
 .legend-cycleway {
   width: 46px;

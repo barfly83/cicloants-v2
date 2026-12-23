@@ -117,12 +117,12 @@ La scala dei feromoni va dall'azzurro al rosso, senza verde, così si legge anch
 
 | Colore | Significato |
 |---|---|
-| 🔵 Azzurro | pochi passaggi: traccia appena tracciata |
+| 🔵 Azzurro | un solo passaggio: traccia appena tracciata |
 | 🟡 Giallo | percorso discretamente usato |
 | 🟠 Arancio | percorso molto popolare |
 | 🔴 Rosso | il **percorso che massimizza la saggezza collettiva** |
 
-La scala è **logaritmica e relativa** alla zona che stai guardando: il rosso corrisponde ai tratti più battuti del quadro (95° percentile, con un minimo di 8 passaggi). Così sia le vie con due passaggi sia quelle con duecento restano distinguibili, invece di diventare tutto rosso man mano che la comunità cresce.
+La scala è **logaritmica e relativa** alla zona che stai guardando: il rosso corrisponde ai tratti più battuti del quadro (95° percentile, con un minimo di 8 passaggi). Così sia le vie con due passaggi sia quelle con duecento restano distinguibili, invece di diventare tutto rosso man mano che la comunità cresce. Da lontano ogni esagono riunisce le celle da 10 m che contiene, e un passaggio solo ne attraversa circa sette: per questo i colori degli esagoni contano i **passaggi** (il peso diviso per sette), non le celle, e una strada pedalata una volta sola resta azzurra anche lì.
 
 ## Il Formicaio: il lato gioco
 
