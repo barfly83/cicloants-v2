@@ -46,6 +46,8 @@ import {
   type BBox,
   type Leaderboard,
   type LeaderboardPeriod,
+  type OverviewResolution,
+  type PheromoneOverview,
   type PheromoneResolution,
   type SyncAdapter,
 } from '../services/syncAdapter';
@@ -119,6 +121,7 @@ export class AppController {
 
   // Feromoni per zona
   private lastPheroFetch: { bbox: BBox; res: PheromoneResolution; at: number } | null = null;
+  private overview: { at: number; cells: PheromoneOverview } | null = null;
   private pheroTimer: number | null = null;
   private uploading = false;
 
@@ -1042,8 +1045,17 @@ export class AppController {
 
   private async loadPheromonesFor(vp: MapViewport, force = false): Promise<void> {
     if (vp.zoom < 9) {
-      this.mapView.setPheromones([]);
+      // Da lontano: le zone già mappate in esagoni grandi (riassunto di tutta la mappa, ogni 10 minuti)
       this.lastPheroFetch = null;
+      try {
+        if (!this.overview || Date.now() - this.overview.at > 10 * 60_000) {
+          this.overview = { at: Date.now(), cells: await this.sync.fetchOverview() };
+        }
+        const res: OverviewResolution = vp.zoom < 5.5 ? 4 : vp.zoom < 7.5 ? 5 : 6;
+        if (this.mapView.getViewport().zoom < 9) this.mapView.setPheromones(this.overview.cells[res]);
+      } catch (err) {
+        console.warn('Vista da lontano non caricata:', err);
+      }
       return;
     }
     const res: PheromoneResolution = vp.zoom >= FINE_PHEROMONE_MIN_ZOOM ? PHEROMONE_H3_RES : PHEROMONE_COARSE_RES;

@@ -75,6 +75,16 @@ export interface DepositResult {
 
 export type PheromoneResolution = typeof PHEROMONE_H3_RES | typeof PHEROMONE_COARSE_RES;
 
+/** Risoluzioni H3 della vista da lontano ("zone mappate"): lato ~22 km, ~8,5 km, ~3,2 km. */
+export const OVERVIEW_RESOLUTIONS = [4, 5, 6] as const;
+export type OverviewResolution = (typeof OVERVIEW_RESOLUTIONS)[number];
+export type PheromoneOverview = Record<OverviewResolution, PheromoneCell[]>;
+
+async function localOverview(): Promise<PheromoneOverview> {
+  const all = await localStore.getPheromoneCells();
+  return { 4: aggregateCells(all, 4), 5: aggregateCells(all, 5), 6: aggregateCells(all, 6) };
+}
+
 /** Celle dalla cache locale, filtrate per zona e (se serve) aggregate per la vista da lontano. */
 async function localCells(bbox: BBox | undefined, res: PheromoneResolution): Promise<PheromoneCell[]> {
   const all = await localStore.getPheromoneCells();
@@ -91,6 +101,8 @@ export interface SyncAdapter {
   readonly mode: 'remote' | 'local';
   /** Celle nella zona: res 12 (dettaglio, ~11 m) o res 10 (aggregato, ~76 m). */
   fetchPheromones(bbox?: BBox, res?: PheromoneResolution): Promise<PheromoneCell[]>;
+  /** Tutta la mappa in esagoni grandi, per la vista da lontano (quali zone sono mappate). */
+  fetchOverview(): Promise<PheromoneOverview>;
   /**
    * Invia AL MASSIMO `PHEROMONE_UPLOAD_CHUNK` celle: per tracce lunghe chiamare a blocchi.
    * `chunkIndex` = 0 per il primo blocco di un'uscita (conta come una uscita in classifica).
@@ -122,6 +134,10 @@ export class LocalOnlySyncAdapter implements SyncAdapter {
 
   async fetchPheromones(bbox?: BBox, res: PheromoneResolution = PHEROMONE_H3_RES): Promise<PheromoneCell[]> {
     return localCells(bbox, res);
+  }
+
+  async fetchOverview(): Promise<PheromoneOverview> {
+    return localOverview();
   }
 
   async submitPheromoneCells(h3Cells: string[], quality = 1): Promise<DepositResult> {
@@ -249,6 +265,20 @@ export class CloudflareSyncAdapter implements SyncAdapter {
       // Offline: si mostra quello che c'è in cache (propri depositi + zone già viste)
       console.warn('Feromoni remoti non disponibili, uso la cache locale:', err);
       return localCells(bbox, res);
+    }
+  }
+
+  async fetchOverview(): Promise<PheromoneOverview> {
+    try {
+      const r = await fetch(this.endpoint('/api/pheromones/overview'));
+      if (!r.ok) throw new Error(`Vista da lontano non caricata (${r.status})`);
+      const raw = (await r.json()) as { updatedAt: number; cells: Record<string, Array<[string, number]>> };
+      const toCells = (list: Array<[string, number]> = []): PheromoneCell[] =>
+        list.map(([h3, weight]) => ({ h3, weight, reportsCount: 0, updatedAt: raw.updatedAt }));
+      return { 4: toCells(raw.cells['4']), 5: toCells(raw.cells['5']), 6: toCells(raw.cells['6']) };
+    } catch (err) {
+      console.warn('Vista da lontano dal server non disponibile, uso la cache locale:', err);
+      return localOverview();
     }
   }
 

@@ -522,6 +522,7 @@ import { directionFactor, dominantBearing, parseDirections } from '../apps/web/s
 import { headingToBin, trackToDirectedCells } from '../apps/web/src/core/privacy';
 import { directionText, readMasks } from '../backend/src/directions';
 import { checkContact, contactIssue } from '../backend/src/contact';
+import { OVERVIEW_RESOLUTIONS, buildOverview } from '../backend/src/overview';
 
 test('verso: le celle di una traccia verso est hanno il settore est, al ritorno il settore ovest', () => {
   const east: { lat: number; lng: number }[] = [];
@@ -635,4 +636,22 @@ test('contact form: spam traps, validation and safe issue text', () => {
     assert.ok(issue.title.startsWith('[Altro] '));
     assert.ok(issue.body.includes('ann'));
   }
+});
+
+test('overview sums coarse cells into big hexagons (res 4–6)', () => {
+  const a = llToCell(41.89, 12.49, PHEROMONE_COARSE_RES);
+  const b = llToCell(41.891, 12.491, PHEROMONE_COARSE_RES);
+  const far = llToCell(45.46, 9.19, PHEROMONE_COARSE_RES);
+  const o = buildOverview([
+    { h3: a, weight: 7 },
+    { h3: b, weight: 3 },
+    { h3: far, weight: 2 },
+    { h3: 'nonvalida', weight: 5 },
+  ]);
+  for (const res of OVERVIEW_RESOLUTIONS) {
+    const total = o[res].reduce((n, [, w]) => n + w, 0);
+    assert.equal(total, 12);
+    assert.ok(o[res].every(([h]) => h.length === 15));
+  }
+  assert.equal(o[4].length, 2); // Roma e Milano in due esagoni diversi
 });

@@ -9,6 +9,7 @@ import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 import { plausibleRideSpeedKmh } from './stats';
 import { DIR_COLUMNS, eachDir, readMasks, withDirection } from './directions';
+import { OVERVIEW_MAX_AGE_MS, buildOverview } from './overview';
 import { DAILY_CONTACT_GLOBAL, DAILY_CONTACT_PER_NET, checkContact, sendContactIssue } from './contact';
 import { COARSE_TILE_PER_DEG, FINE_TILE_PER_DEG, coarseTile, fineTile, tilesInBBox } from './tiles';
 import {
@@ -289,6 +290,29 @@ export default {
 
       // 3) Lettura celle feromoni per zona (pubblica, nessuna traccia grezza)
       //    ?s&w&n&e = bbox, ?res=12 dettaglio | 10 aggregato. I pesi restituiti sono già "attuali".
+      // Vista da lontano: tutta la mappa in esagoni grandi (res 4–6), ricalcolata al massimo ogni 10 minuti
+      if (path === '/api/pheromones/overview' && request.method === 'GET') {
+        const now = Date.now();
+        const cached = await env.DB.prepare('SELECT data, updated_at FROM overview_cache WHERE id = 1').first<{
+          data: string;
+          updated_at: number;
+        }>();
+        let data = cached && now - cached.updated_at < OVERVIEW_MAX_AGE_MS ? cached.data : null;
+        if (!data) {
+          const rows = await env.DB.prepare('SELECT h3, weight FROM pheromone_coarse').all<{ h3: string; weight: number }>();
+          data = JSON.stringify({ updatedAt: now, cells: buildOverview(rows.results ?? []) });
+          await env.DB.prepare(
+            `INSERT INTO overview_cache (id, data, updated_at) VALUES (1, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+          )
+            .bind(data, now)
+            .run();
+        }
+        return new Response(data, {
+          headers: { ...baseHeaders(env), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=600' },
+        });
+      }
+
       if (path === '/api/pheromones' && request.method === 'GET') {
         const now = Date.now();
         const rate = evaporationRate(env);
