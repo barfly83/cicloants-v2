@@ -30,8 +30,8 @@ const TRAIL_MIN = 0.3;
 const MIN_DIRECTION = 0.2;
 /** Un tratto di scia conta solo se è lungo almeno così. */
 const MIN_RUN_M = 250;
-/** Oltre questa distanza A–B la ricerca diventa troppo pesante per il telefono. */
-const MAX_DIRECT_M = 30_000;
+/** Oltre questa distanza A–B (in linea d'aria) la ricerca diventa troppo pesante per il telefono: a 40 km circa 0,7 s su computer. */
+const MAX_DIRECT_M = 60_000;
 
 interface CoarseInfo {
   norm: number;
