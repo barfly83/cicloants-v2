@@ -6,6 +6,7 @@ CicloAnts è **libera, anonima (zero dati personali), senza abbonamenti** e pens
 
 - **App web (PWA):** https://cicloants.pages.dev/
 - **App Android** (registra anche a schermo spento): [scarica l'APK di sviluppo](https://github.com/barfly83/cicloants-v2/releases/tag/dev)
+- **iPhone:** si usa dal browser (Safari). Conviene aggiungerla alla schermata Home (Condividi › Aggiungi alla schermata Home). Durante l'uscita non bloccare lo schermo: iPhone ferma il GPS delle pagine web a schermo spento.
 - **API:** https://cicloants-api.cicloants.workers.dev/api/health
 
 📖 **La teoria completa** (stigmergia, ACO, deposito, evaporazione, scelta del percorso, privacy, il tasto SOS) è in **[docs/teoria.md](docs/teoria.md)**, leggibile anche dentro l'app con il pulsante **?**.

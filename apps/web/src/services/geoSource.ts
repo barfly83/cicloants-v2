@@ -97,3 +97,13 @@ export async function watchPosition(
   );
   return () => navigator.geolocation.clearWatch(watchId);
 }
+
+/** iPhone o iPad nel browser (gli iPad recenti si presentano come Mac, ma con il touch). */
+export const isIOS = (): boolean =>
+  /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/** La pagina è stata aperta dalla schermata Home (a tutto schermo, come un'app). */
+export const isStandalone = (): boolean =>
+  window.matchMedia('(display-mode: standalone)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;

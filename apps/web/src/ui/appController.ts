@@ -25,7 +25,7 @@ import type {
 import { POI_META } from '../core/types';
 import { BikeMapView, FINE_PHEROMONE_MIN_ZOOM, type MapTheme, type MapViewport } from '../nav/mapView';
 import { RideNavigator } from '../nav/navigator';
-import { isNativeApp } from '../services/geoSource';
+import { isIOS, isNativeApp, isStandalone } from '../services/geoSource';
 import {
   exportRecoveryCode,
   generateIdentity,
@@ -1654,11 +1654,13 @@ export class AppController {
 
   /**
    * Spiegazioni brevi mostrate una sola volta, la prima volta che servono (invece di un benvenuto
-   * lungo): profilo all'apertura di Profilo, mappa quando compaiono le celle vere, SOS alla prima uscita.
+   * lungo): profilo all'apertura di Profilo, mappa quando compaiono le celle vere, SOS alla prima uscita
+   * (e subito dopo, su iPhone, come non far fermare la registrazione). Restituisce true se l'ha mostrata;
+   * `then` parte quando la si chiude.
    */
-  private showTipOnce(key: 'profile' | 'map' | 'sos'): void {
-    if (!this.settings.onboardingDone || this.settings.tipsSeen?.includes(key)) return;
-    if (!document.getElementById('modal')!.classList.contains('hidden')) return; // si riproverà
+  private showTipOnce(key: 'profile' | 'map' | 'sos' | 'iphone', then?: () => void): boolean {
+    if (!this.settings.onboardingDone || this.settings.tipsSeen?.includes(key)) return false;
+    if (!document.getElementById('modal')!.classList.contains('hidden')) return false; // si riproverà
     const tips: Record<typeof key, string> = {
       profile: `
         <div class="onboarding-art">🙂</div>
@@ -1675,11 +1677,26 @@ export class AppController {
         <h2>Il tasto SOS</h2>
         <p>In strada lɜ ciclistɜ subiscono spesso soprusi, e chi fa sport all'aperto, soprattutto le donne, rischia molestie e aggressioni. Qui in Pedala il tasto SOS è sempre a portata di pollice.</p>
         <p class="hint">Tienilo premuto 1,5 secondi: posizione anche senza rete, 112, SMS alla persona di fiducia scelta nel Profilo, sirena. Non parte niente da solo.</p>`,
+      iphone: `
+        <div class="onboarding-art">📱</div>
+        <h2>Su iPhone</h2>
+        <p>iPhone ferma il GPS delle pagine web quando lo schermo si spegne: durante l'uscita <b>non bloccarlo</b> con il tasto laterale. Noi lo teniamo acceso; se si spegne lo stesso, metti <i>Blocco automatico</i> su <i>Mai</i> in Impostazioni › Schermo e luminosità.</p>
+        ${this.addToHomeHint()}`,
     };
     this.settings.tipsSeen = [...(this.settings.tipsSeen ?? []), key];
     void localStore.saveSettings(this.settings);
     const card = this.openModal(`${tips[key]}<div class="btn-row"><button id="btn-tip-ok" class="btn-primary">Capito</button></div>`);
-    card.querySelector('#btn-tip-ok')!.addEventListener('click', () => this.closeModal());
+    card.querySelector('#btn-tip-ok')!.addEventListener('click', () => {
+      this.closeModal();
+      then?.();
+    });
+    return true;
+  }
+
+  /** Su iPhone fuori dalla schermata Home: come aggiungerla (si apre a tutto schermo, come un'app). */
+  private addToHomeHint(): string {
+    if (!isIOS() || isStandalone()) return '';
+    return `<p class="hint">Consiglio: aggiungi CicloAnts alla schermata Home. In Safari tocca <b>Condividi</b> (il quadrato con la freccia in su), poi <b>Aggiungi alla schermata Home</b>: si apre a tutto schermo, come un'app.</p>`;
   }
 
   private closeModal(): void {
@@ -1922,10 +1939,13 @@ export class AppController {
         <p class="hint">${
           isNativeApp()
             ? 'Stai usando l’app Android: la registrazione continua anche a schermo spento (notifica “CicloAnts sta registrando”). Se il telefono la interrompe, togli CicloAnts dall’ottimizzazione batteria.'
-            : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android.'
+            : isIOS()
+              ? 'Su iPhone la registrazione funziona solo a schermo acceso (lo teniamo acceso noi): durante l’uscita non bloccarlo con il tasto laterale. Se si spegne lo stesso, metti Blocco automatico su Mai in Impostazioni › Schermo e luminosità. Per ora non esiste un’app per iPhone.'
+              : 'Nel browser la registrazione funziona solo a schermo acceso (lo teniamo acceso noi). Per registrare a schermo spento installa l’app Android.'
         }</p>
+        ${this.addToHomeHint()}
         <div class="btn-row">
-          ${isNativeApp() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
+          ${isNativeApp() || isIOS() ? '' : '<a class="btn-secondary btn-link" href="https://github.com/barfly83/cicloants-v2/releases/tag/dev" target="_blank" rel="noopener">Scarica l’app Android</a>'}
           <button id="btn-replay-onboarding" class="btn-secondary">Rivedi l’introduzione</button>
         </div>
       </div>
@@ -2055,7 +2075,10 @@ export class AppController {
   private async enterRideMode(resume?: ActiveRide): Promise<void> {
     if (this.inRideMode) return;
     this.inRideMode = true;
-    this.showTipOnce('sos');
+    const iphoneTip = () => {
+      if (isIOS() && !isNativeApp()) this.showTipOnce('iphone');
+    };
+    if (!this.showTipOnce('sos', iphoneTip)) iphoneTip();
     document.getElementById('app')!.classList.add('in-ride');
     document.getElementById('sheet')!.classList.add('hidden');
     document.getElementById('tab-bar')!.classList.add('hidden');
@@ -2103,7 +2126,9 @@ export class AppController {
     this.toast(
       isNativeApp()
         ? 'Registrazione avviata: continua anche a schermo spento.'
-        : 'Registrazione avviata: tieni lo schermo acceso (nel browser il GPS si ferma a schermo spento).'
+        : isIOS()
+          ? 'Registrazione avviata: non bloccare lo schermo (su iPhone il GPS si ferma a schermo spento).'
+          : 'Registrazione avviata: tieni lo schermo acceso (nel browser il GPS si ferma a schermo spento).'
     );
   }
 
