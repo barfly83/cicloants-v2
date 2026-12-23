@@ -1326,7 +1326,11 @@ export class AppController {
   private async processPendingUploads(verbose = false): Promise<void> {
     if (this.uploading) return;
     const queue = this.rides.filter((r) => r.status === 'pending' && r.pendingCells?.length);
-    if (queue.length === 0) return;
+    if (queue.length === 0) {
+      // Niente da inviare: è il momento di mandare il verso delle uscite vecchie
+      void this.backfillDirections();
+      return;
+    }
     this.uploading = true;
     let totalCells = 0;
     let totalPioneer = 0;
