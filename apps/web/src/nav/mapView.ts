@@ -71,47 +71,41 @@ let dropImage: { width: number; height: number; data: Uint8Array } | null = null
 
 function teardropSdf(): { width: number; height: number; data: Uint8Array } {
   if (dropImage) return dropImage;
-  const ratio = 2; // nitida sugli schermi ad alta densità
-  const R = DROP_RADIUS * ratio;
-  const size = 64 * ratio;
-  const c = size / 2;
+  // Distanza dal bordo calcolata sulla forma geometrica esatta (non su un disegno a quadretti):
+  // ingrandita anche 9 volte da vicino, il bordo resta liscio.
+  const ratio = 4;
+  const R = DROP_RADIUS; // in px logici; si lavora in px logici e si campiona a 1/ratio
+  const half = 32;
   const tip = 1.6 * R;
-  // Punti di tangenza dal vertice al cerchio
-  const a = Math.acos(R / tip);
-  const t1 = { x: c + R * Math.sin(a), y: c - R * Math.cos(a) };
-  const t2 = { x: c - R * Math.sin(a), y: c - R * Math.cos(a) };
-  const T = { x: c, y: c - tip };
-  const inTri = (x: number, y: number) => {
-    const s1 = (t1.x - T.x) * (y - T.y) - (t1.y - T.y) * (x - T.x);
-    const s2 = (t2.x - t1.x) * (y - t1.y) - (t2.y - t1.y) * (x - t1.x);
-    const s3 = (T.x - t2.x) * (y - t2.y) - (T.y - t2.y) * (x - t2.x);
-    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+  // La goccia è convessa: arco di cerchio + due segmenti tangenti dal vertice T (in alto)
+  const a = Math.acos(R / tip); // angolo dal vertice ai punti di tangenza, visto dal centro
+  const t1 = { x: R * Math.sin(a), y: -R * Math.cos(a) };
+  const t2 = { x: -t1.x, y: t1.y };
+  const T = { x: 0, y: -tip };
+  const segDist = (px: number, py: number, A: { x: number; y: number }, B: { x: number; y: number }) => {
+    const vx = B.x - A.x;
+    const vy = B.y - A.y;
+    const t = Math.max(0, Math.min(1, ((px - A.x) * vx + (py - A.y) * vy) / (vx * vx + vy * vy)));
+    return Math.hypot(px - A.x - t * vx, py - A.y - t * vy);
   };
-  const inside = new Uint8Array(size * size);
-  for (let y = 0; y < size; y++)
-    for (let x = 0; x < size; x++) {
-      const px = x + 0.5;
-      const py = y + 0.5;
-      inside[y * size + x] = (px - c) ** 2 + (py - c) ** 2 <= R * R || inTri(px, py) ? 1 : 0;
-    }
-  // Distanza (in px) dal bordo, cercata entro `rad`; stessa convenzione di TinySDF (bordo = 191)
-  const rad = 8 * ratio;
+  // Lato del segmento rispetto al centro (dentro = stesso lato dell'origine)
+  const sideIn = (px: number, py: number, A: { x: number; y: number }, B: { x: number; y: number }) =>
+    ((B.x - A.x) * (py - A.y) - (B.y - A.y) * (px - A.x)) * ((B.x - A.x) * (0 - A.y) - (B.y - A.y) * (0 - A.x)) >= 0;
+
+  const size = half * 2 * ratio;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
-      const me = inside[y * size + x];
-      let best = rad;
-      for (let dy = -rad; dy <= rad; dy++) {
-        const yy = y + dy;
-        if (yy < 0 || yy >= size) continue;
-        for (let dx = -rad; dx <= rad; dx++) {
-          const xx = x + dx;
-          if (xx < 0 || xx >= size || inside[yy * size + xx] === me) continue;
-          const d = Math.hypot(dx, dy);
-          if (d < best) best = d;
-        }
-      }
-      const signed = (me ? -best + 0.5 : best - 0.5) / ratio;
+      const px = (x + 0.5) / ratio - half;
+      const py = (y + 0.5) / ratio - half;
+      const r = Math.hypot(px, py);
+      // L'arco è la parte di cerchio sotto i punti di tangenza (angolo dalla verticale in alto > a)
+      const fromTop = Math.acos(Math.max(-1, Math.min(1, -py / (r || 1))));
+      const arc = fromTop >= a ? Math.abs(r - R) : Infinity;
+      const edge = Math.min(arc, segDist(px, py, T, t1), segDist(px, py, T, t2));
+      const inTri = sideIn(px, py, T, t1) && sideIn(px, py, T, t2) && py <= t1.y;
+      const inside = r <= R || (inTri && py >= T.y);
+      const signed = inside ? -edge : edge;
       const v = Math.round(255 - 255 * (signed / 8 + 0.25));
       const o = (y * size + x) * 4;
       data[o] = data[o + 1] = data[o + 2] = 255;
@@ -327,7 +321,7 @@ export class BikeMapView {
       beforeId
     );
     // Celle pedalate in un solo verso: stesso pallino, con la punta nel verso di percorrenza
-    if (!this.map.hasImage('phero-drop')) this.map.addImage('phero-drop', teardropSdf(), { sdf: true, pixelRatio: 2 });
+    if (!this.map.hasImage('phero-drop')) this.map.addImage('phero-drop', teardropSdf(), { sdf: true, pixelRatio: 4 });
     this.map.addLayer(
       {
         id: 'pheromones-fine-drops',
@@ -336,9 +330,9 @@ export class BikeMapView {
         filter: ['has', 'bearing'],
         layout: {
           'icon-image': 'phero-drop',
-          // 60% del raggio dei pallini tondi (raggio dell'immagine: 16 px): gocce separate, una fila
-          // che indica il verso. Della stessa misura si coprirebbero a vicenda e la punta non si vedrebbe.
-          'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.0675, 13, 0.105, 14, 0.1575, 16, 0.5625, 20, 9],
+          // 40% del raggio dei pallini tondi (raggio dell'immagine: 16 px): gocce piccole e separate, una
+          // fila che indica il verso. Della stessa misura si coprirebbero e la punta non si vedrebbe.
+          'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.045, 13, 0.07, 14, 0.105, 16, 0.375, 20, 6],
           'icon-rotate': ['get', 'bearing'],
           'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map',
