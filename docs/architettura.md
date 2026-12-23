@@ -1,4 +1,4 @@
-# CicloAnts v2 — Architettura Definitiva
+# CicloAnts — Architettura
 
 > **Stack bloccato:** PWA offline-first (**Vite + TypeScript + MapLibre GL JS**) + backend gratuito senza pause (**Cloudflare Pages + Workers + D1 SQLite**) tramite interfaccia astratta `SyncAdapter` per migrare un domani su VPS / PocketBase / self-hosting senza riscrivere l'app.
 

@@ -1,6 +1,6 @@
 /**
  * Importa i feromoni della CicloAnts v1 (Supabase, tabella `pheromones`: lat, lng, intensity, ts)
- * nel formato v2 (celle H3 res 12 in D1). Uso una tantum:
+ * nel formato attuale (celle H3 res 12 in D1). Uso una tantum:
  *
  *   node_modules/.bin/esbuild scripts/import-v1.ts --bundle --platform=node --format=esm --outfile=/tmp/import-v1.mjs
  *   node /tmp/import-v1.mjs <pheromones.json> <output.sql>
@@ -8,7 +8,7 @@
  *
  * La v1 salvava solo punti "nuovi" (fusi entro 33 m) senza l'ordine del percorso. Ogni invio (stesso
  * timestamp) corrisponde a un'uscita: la si ricostruisce collegando i punti vicini, poi si applicano
- * le STESSE regole di privacy della v2 (taglio di 300 m a inizio e fine) prima di generare le celle.
+ * le STESSE regole di privacy di oggi (taglio di 300 m a inizio e fine) prima di generare le celle.
  * Il file sorgente NON va nel repository: la v1 non tagliava gli estremi delle tracce.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -76,7 +76,7 @@ const rows = [...weights.entries()].map(([h, w]) => {
   const tile = Math.floor((lat + 90) * 50) * 100000 + Math.floor((lng + 180) * 50);
   return `('${h}', ${w}, ${reports.get(h)}, ${now}, ${lat.toFixed(7)}, ${lng.toFixed(7)}, 12, '${cellToParent(h, PHEROMONE_COARSE_RES)}', ${tile})`;
 });
-const sql: string[] = ['-- Import feromoni CicloAnts v1 → v2 (celle H3 res 12, estremi tagliati 300 m)'];
+const sql: string[] = ['-- Import feromoni CicloAnts prima versione → formato attuale (celle H3 res 12, estremi tagliati 300 m)'];
 for (let i = 0; i < rows.length; i += 200) {
   sql.push(
     `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3, tile) VALUES\n${rows.slice(i, i + 200).join(',\n')}\n` +

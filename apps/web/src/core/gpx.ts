@@ -21,7 +21,7 @@ export function routeToGpx(route: PlannedRoute): string {
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="CicloAnts v2" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="CicloAnts" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${name}</name>
     <time>${iso}</time>
@@ -62,7 +62,7 @@ export function trackToGpx(name: string, points: TrackPoint[]): string {
   const t0 = points[0] ? new Date(points[0].ts).toISOString() : new Date().toISOString();
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="CicloAnts v2" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="CicloAnts" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata>
     <name>${safeName}</name>
     <time>${t0}</time>

@@ -1,8 +1,8 @@
 {
-  "name": "cicloants-v2",
+  "name": "cicloants",
   "version": "2.0.0",
   "private": true,
-  "description": "CicloAnts v2 — Navigazione ciclistica collaborativa anonima e libera",
+  "description": "CicloAnts — Navigazione ciclistica collaborativa anonima e libera",
   "workspaces": [
     "apps/web",
     "backend"

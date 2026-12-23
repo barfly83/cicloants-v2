@@ -1,4 +1,4 @@
-# 🐜 CicloAnts v2 — Navigazione ciclistica a feromoni
+# 🐜 CicloAnts — Navigazione ciclistica a feromoni
 
 > **Idea originale.** Riprodurre il meccanismo dell'intelligenza collettiva delle formiche (*Ant Colony Optimization*) applicato alla navigazione urbana in bicicletta. I percorsi migliori non sono i più corti: sono quelli dove lɜ ciclistɜ hanno scoperto qualcosa di speciale. Una rampa abusiva, una scorciatoia sicura, un marciapiede tranquillo, una via secondaria senza traffico. La saggezza emerge dal basso.
 
@@ -115,4 +115,4 @@ Vedi [docs/architettura.md](docs/architettura.md).
 
 ## Storia
 
-La v1 (vanilla JS + Leaflet + Supabase) è su [barfly83/cicloants](https://github.com/barfly83/cicloants). I suoi feromoni (13 uscite, aprile 2026) sono stati convertiti nel formato v2 con [`scripts/import-v1.ts`](scripts/import-v1.ts), applicando le stesse regole di privacy della v2.
+La prima versione (vanilla JS + Leaflet + Supabase) è su [barfly83/cicloants](https://github.com/barfly83/cicloants). I suoi feromoni (13 uscite, aprile 2026) sono stati convertiti nel formato attuale con [`scripts/import-v1.ts`](scripts/import-v1.ts), applicando le stesse regole di privacy di oggi.
