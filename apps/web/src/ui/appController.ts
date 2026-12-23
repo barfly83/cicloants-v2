@@ -1675,7 +1675,7 @@ export class AppController {
       sos: `
         <div class="onboarding-art"><span class="onb-sos">SOS</span></div>
         <h2>Il tasto SOS</h2>
-        <p>In strada lɜ ciclistɜ subiscono spesso soprusi, e chi fa sport all'aperto, soprattutto le donne, rischia molestie e aggressioni. Qui in Pedala il tasto SOS è sempre a portata di pollice.</p>
+        <p>In strada lɜ ciclistɜ subiscono spesso soprusi, e chi fa sport all'aperto rischia molestie e aggressioni. Qui in Pedala il tasto SOS è sempre a portata di pollice.</p>
         <p class="hint">Tienilo premuto 1,5 secondi: posizione anche senza rete, 112, SMS alla persona di fiducia scelta nel Profilo, sirena. Non parte niente da solo.</p>`,
       iphone: `
         <div class="onboarding-art">📱</div>
