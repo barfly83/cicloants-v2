@@ -566,3 +566,23 @@ test('verso: la scia della colonia non propone un contromano nel verso sbagliato
   // E verso est se è stata pedalata in quel verso
   assert.ok(colonyPlan(from, to, make('2:100')).some((l) => l.kind === 'trail'));
 });
+
+// ── Riquadri per leggere dal database solo la zona visibile ──
+import { COARSE_TILE_PER_DEG, FINE_TILE_PER_DEG, coarseTile, fineTile, tilesInBBox } from '../backend/src/tiles';
+
+test('riquadri: ogni cella dentro la zona cade in uno dei riquadri elencati', () => {
+  const bbox = { s: 41.885, w: 12.495, n: 41.905, e: 12.531 };
+  const fine = new Set(tilesInBBox(bbox, FINE_TILE_PER_DEG));
+  const coarse = new Set(tilesInBBox(bbox, COARSE_TILE_PER_DEG));
+  for (let lat = bbox.s; lat <= bbox.n; lat += 0.0013) {
+    for (let lng = bbox.w; lng <= bbox.e; lng += 0.0017) {
+      assert.ok(fine.has(fineTile(lat, lng)), `fine ${lat},${lng}`);
+      assert.ok(coarse.has(coarseTile(lat, lng)), `coarse ${lat},${lng}`);
+    }
+  }
+  assert.equal(fine.size, 2 * 3); // 0,02° × 0,036° → 2 righe × 3 colonne di riquadri
+  // Stessa formula della migrazione SQL
+  assert.equal(fineTile(41.89, 12.5), Math.floor(131.89 * 50) * 100000 + Math.floor(192.5 * 50));
+  // Zona enorme: rifiutata invece di elencare migliaia di riquadri
+  assert.equal(tilesInBBox({ s: 30, w: 0, n: 50, e: 20 }, FINE_TILE_PER_DEG), null);
+});

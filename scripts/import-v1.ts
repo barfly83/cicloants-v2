@@ -73,14 +73,22 @@ for (const [key, pts] of batches) {
 const now = Date.now();
 const rows = [...weights.entries()].map(([h, w]) => {
   const [lat, lng] = cellToLatLng(h);
-  return `('${h}', ${w}, ${reports.get(h)}, ${now}, ${lat.toFixed(7)}, ${lng.toFixed(7)}, 12, '${cellToParent(h, PHEROMONE_COARSE_RES)}')`;
+  const tile = Math.floor((lat + 90) * 50) * 100000 + Math.floor((lng + 180) * 50);
+  return `('${h}', ${w}, ${reports.get(h)}, ${now}, ${lat.toFixed(7)}, ${lng.toFixed(7)}, 12, '${cellToParent(h, PHEROMONE_COARSE_RES)}', ${tile})`;
 });
 const sql: string[] = ['-- Import feromoni CicloAnts v1 → v2 (celle H3 res 12, estremi tagliati 300 m)'];
 for (let i = 0; i < rows.length; i += 200) {
   sql.push(
-    `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3) VALUES\n${rows.slice(i, i + 200).join(',\n')}\n` +
+    `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3, tile) VALUES\n${rows.slice(i, i + 200).join(',\n')}\n` +
       `ON CONFLICT(h3) DO UPDATE SET weight = weight + excluded.weight, reports_count = reports_count + excluded.reports_count, updated_at = excluded.updated_at;`
   );
 }
+// Esagoni della vista da lontano (migrazione 0007): ricalcolati dalle celle fini
+sql.push(
+  `INSERT OR REPLACE INTO pheromone_coarse (h3, weight, reports_count, updated_at, lat, lng, tile)
+SELECT parent_h3, sum(weight), sum(reports_count), max(updated_at), avg(lat), avg(lng),
+       CAST((avg(lat) + 90) * 10 AS INTEGER) * 10000 + CAST((avg(lng) + 180) * 10 AS INTEGER)
+FROM pheromone_cells WHERE res = 12 GROUP BY parent_h3;`
+);
 writeFileSync(out, sql.join('\n\n') + '\n');
 console.log(`\n${rides} uscite, ${weights.size} celle → ${out}`);

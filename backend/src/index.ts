@@ -9,6 +9,7 @@ import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 import { plausibleRideSpeedKmh } from './stats';
 import { DIR_COLUMNS, eachDir, readMasks, withDirection } from './directions';
+import { COARSE_TILE_PER_DEG, FINE_TILE_PER_DEG, coarseTile, fineTile, tilesInBBox } from './tiles';
 import {
   DAILY_CELLS_GLOBAL,
   DAILY_CELLS_NEW_IDENTITY,
@@ -270,44 +271,41 @@ export default {
         const bbox = parseBBox(url);
         const res = Number(url.searchParams.get('res')) === COARSE_RES ? COARSE_RES : FINE_RES;
 
-        if (!bbox) {
-          const rows = await env.DB.prepare(
-            `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt,
-                    weight AS raw, ${DIR_COLUMNS}
-             FROM pheromone_cells WHERE res = ? ORDER BY updated_at DESC LIMIT 4000`
-          )
-            .bind(rate, now, now, FINE_RES)
-            .all<Record<string, unknown>>();
-          return json({ cells: (rows.results || []).map(withDirection) }, env);
-        }
+        // Serve sempre una zona: leggere tutta la tabella costerebbe troppo
+        if (!bbox) return json({ error: 'Indica la zona (s, w, n, e)' }, env, 400);
 
         if (res === FINE_RES) {
           // Protezione: il dettaglio si chiede solo per zone piccole (vista ravvicinata)
           if ((bbox.n - bbox.s) * (bbox.e - bbox.w) > 0.25) {
             return json({ error: 'Zona troppo ampia per il dettaglio: usa res=10' }, env, 400);
           }
+          // Solo i riquadri da ~2 km che coprono la zona (indice res, tile)
+          const tiles = tilesInBBox(bbox, FINE_TILE_PER_DEG);
+          if (!tiles) return json({ error: 'Zona troppo ampia per il dettaglio: usa res=10' }, env, 400);
           const rows = await env.DB.prepare(
             `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt,
                     weight AS raw, ${DIR_COLUMNS}
              FROM pheromone_cells
-             WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+             WHERE res = ? AND tile IN (SELECT value FROM json_each(?))
+               AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
              ORDER BY weight DESC LIMIT 15000`
           )
-            .bind(rate, now, now, FINE_RES, bbox.s, bbox.n, bbox.w, bbox.e)
+            .bind(rate, now, now, FINE_RES, JSON.stringify(tiles), bbox.s, bbox.n, bbox.w, bbox.e)
             .all<Record<string, unknown>>();
           // Verso di percorrenza per cella ("settore:percento"), solo dove è noto
           return json({ cells: (rows.results || []).map(withDirection) }, env);
         }
 
+        // Vista da lontano: esagoni già sommati (tabella pheromone_coarse), riquadri da ~10 km
+        const tiles = tilesInBBox(bbox, COARSE_TILE_PER_DEG);
+        if (!tiles) return json({ error: 'Zona troppo ampia' }, env, 400);
         const rows = await env.DB.prepare(
-          `SELECT parent_h3 AS h3, sum(${DECAYED_WEIGHT_SQL}) AS weight,
-                  sum(reports_count) AS reportsCount, ? AS updatedAt
-           FROM pheromone_cells
-           WHERE res = ? AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
-           GROUP BY parent_h3
+          `SELECT h3, ${DECAYED_WEIGHT_SQL} AS weight, reports_count AS reportsCount, ? AS updatedAt
+           FROM pheromone_coarse
+           WHERE tile IN (SELECT value FROM json_each(?)) AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
            ORDER BY weight DESC LIMIT 20000`
         )
-          .bind(rate, now, now, FINE_RES, bbox.s, bbox.n, bbox.w, bbox.e)
+          .bind(rate, now, now, JSON.stringify(tiles), bbox.s, bbox.n, bbox.w, bbox.e)
           .all();
         return json({ cells: rows.results || [] }, env);
       }
@@ -359,7 +357,7 @@ export default {
         const masks = readMasks(body.cells, body.dirs);
         const located = validCells.map((h) => {
           const [lat, lng] = cellToLatLng(h);
-          return { h, lat, lng, p: cellToParent(h, COARSE_RES), m: masks.get(h) ?? 0 };
+          return { h, lat, lng, p: cellToParent(h, COARSE_RES), m: masks.get(h) ?? 0, t: fineTile(lat, lng) };
         });
 
         // Anti-abuso 1: una traccia vera è fatta di celle contigue, non di celle sparse
@@ -422,9 +420,9 @@ export default {
         // Il peso conta una volta per cella; il verso va nei settori della maschera.
         const decay = 'pow(1 - ?5, max(0, excluded.updated_at - pheromone_cells.updated_at) / 3600000.0)';
         await env.DB.prepare(
-          `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3, ${DIR_COLUMNS})
+          `INSERT INTO pheromone_cells (h3, weight, reports_count, updated_at, lat, lng, res, parent_h3, tile, ${DIR_COLUMNS})
            SELECT json_extract(value, '$.h'), ?1, 1, ?2, json_extract(value, '$.lat'), json_extract(value, '$.lng'), ?3,
-                  json_extract(value, '$.p'),
+                  json_extract(value, '$.p'), json_extract(value, '$.t'),
                   ${eachDir((_, k) => `?1 * ((json_extract(value, '$.m') >> ${k}) & 1)`)}
            FROM json_each(?4) WHERE true
            ON CONFLICT(h3) DO UPDATE SET
@@ -434,6 +432,30 @@ export default {
              updated_at = excluded.updated_at`
         )
           .bind(quality, now, FINE_RES, payload, evaporationRate(env))
+          .run();
+
+        // Esagoni della vista da lontano: ognuno riceve il peso delle sue celle fini di questo invio
+        const byParent = new Map<string, number>();
+        for (const c of located) byParent.set(c.p, (byParent.get(c.p) ?? 0) + 1);
+        const coarsePayload = JSON.stringify(
+          Array.from(byParent, ([h, n]) => {
+            const [lat, lng] = cellToLatLng(h);
+            return { h, n, lat, lng, t: coarseTile(lat, lng) };
+          })
+        );
+        await env.DB.prepare(
+          `INSERT INTO pheromone_coarse (h3, weight, reports_count, updated_at, lat, lng, tile)
+           SELECT json_extract(value, '$.h'), ?1 * json_extract(value, '$.n'), json_extract(value, '$.n'), ?2,
+                  json_extract(value, '$.lat'), json_extract(value, '$.lng'), json_extract(value, '$.t')
+           FROM json_each(?3) WHERE true
+           ON CONFLICT(h3) DO UPDATE SET
+             weight = pheromone_coarse.weight
+                      * pow(1 - ?4, max(0, excluded.updated_at - pheromone_coarse.updated_at) / 3600000.0)
+                      + excluded.weight,
+             reports_count = pheromone_coarse.reports_count + excluded.reports_count,
+             updated_at = excluded.updated_at`
+        )
+          .bind(quality, now, coarsePayload, evaporationRate(env))
           .run();
 
         // Statistiche: solo totali per identità anonima (km calcolati dal server dalle celle, non dichiarati)
@@ -813,6 +835,8 @@ export default {
           await env.DB.prepare('DELETE FROM rider_stats WHERE public_key_hash = ?').bind(hash).run();
           await env.DB.prepare('DELETE FROM pois WHERE author_hash = ?').bind(hash).run();
           let reverted = 0;
+          const touchedParents = new Set<string>();
+          const touchedTiles = new Set<number>();
           if (body.revert === true) {
             const logs = await env.DB.prepare(
               'SELECT id, created_at, quality, cells, dirs FROM deposit_log WHERE public_key_hash = ? ORDER BY id LIMIT 12'
@@ -828,6 +852,11 @@ export default {
                 .run();
               // Peso e versi di quel deposito, con l'evaporazione avvenuta da allora
               const cellList = JSON.parse(log.cells) as string[];
+              for (const h of cellList) {
+                const [lat, lng] = cellToLatLng(h);
+                touchedParents.add(cellToParent(h, COARSE_RES));
+                touchedTiles.add(fineTile(lat, lng));
+              }
               const maskList = log.dirs ? (JSON.parse(log.dirs) as number[]) : [];
               const pairs = JSON.stringify(cellList.map((h, i) => ({ h, m: maskList[i] ?? 0 })));
               const dec = '?1 * pow(1 - ?2, max(0, ?3 - ?4) / 3600000.0)';
@@ -844,6 +873,23 @@ export default {
               await env.DB.prepare('DELETE FROM deposit_log WHERE id = ?').bind(log.id).run();
               reverted++;
             }
+          }
+          // Esagoni della vista da lontano toccati: si ricalcolano dalle celle fini rimaste
+          if (touchedParents.size > 0) {
+            const parents = JSON.stringify([...touchedParents]);
+            await env.DB.prepare('DELETE FROM pheromone_coarse WHERE h3 IN (SELECT value FROM json_each(?))')
+              .bind(parents)
+              .run();
+            await env.DB.prepare(
+              `INSERT INTO pheromone_coarse (h3, weight, reports_count, updated_at, lat, lng, tile)
+               SELECT parent_h3, sum(weight), sum(reports_count), max(updated_at), avg(lat), avg(lng),
+                      CAST((avg(lat) + 90) * 10 AS INTEGER) * 10000 + CAST((avg(lng) + 180) * 10 AS INTEGER)
+               FROM pheromone_cells
+               WHERE res = ? AND tile IN (SELECT value FROM json_each(?)) AND parent_h3 IN (SELECT value FROM json_each(?))
+               GROUP BY parent_h3`
+            )
+              .bind(FINE_RES, JSON.stringify([...touchedTiles]), parents)
+              .run();
           }
           const left = await env.DB.prepare('SELECT count(*) AS n FROM deposit_log WHERE public_key_hash = ?')
             .bind(hash)

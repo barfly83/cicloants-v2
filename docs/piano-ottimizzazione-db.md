@@ -1,6 +1,8 @@
-# Piano: ottimizzazione del database dei feromoni (da fare)
+# Ottimizzazione del database dei feromoni
 
-> Stato: **rimandato**. Da fare prima che il numero di persone attive cresca, oppure passando al piano Workers a pagamento (5 $/mese), che toglie i limiti giornalieri.
+> Stato: **passi 1–3 fatti** (migrazione `0007_riquadri.sql`, 23/12/2026). Il passo 4 (cache ai bordi) resta facoltativo: serve quando molte persone guardano la stessa zona.
+>
+> Misurato sulla copia del database: la vista da lontano di Roma legge ~617 righe invece di 9.616 (15 volte meno); ogni cella depositata aggiorna 1 indice invece di 3.
 
 ## Il problema (misurato il 20/12/2026)
 
