@@ -63,7 +63,7 @@ Il server applica già la formula corretta (il vecchio peso decade *prima* di so
   - A fine uscita scegli: **deposita feromoni** (con valutazione), **tieni privata** o **elimina**. L'invio è a blocchi e riprende da solo quando torna la rete.
 - **Mappa**:
   - da vicino, puntini colorati (celle da 11 m) lungo i passaggi reali, con la punta nel verso di percorrenza dove la cella è pedalata in un solo verso;
-  - da lontano, esagoni aggregati (lato ~76 m); dallo zoom 13 le celle vere;
+  - da lontano e all'apertura di Pianifica, esagoni aggregati (lato ~76 m); dallo zoom 15,5 le celle vere;
   - in viola, le **piste ciclabili ufficiali** di OpenStreetMap;
   - scala colori logaritmica e relativa alla zona visibile (azzurro → verde → arancio → rosso).
 - **Pianifica**: percorsi BRouter (sicuro / equilibrato / veloce) ordinati per distanza e feromoni, tappe intermedie, guida vocale (spenta di default, si accende dal pulsante 🔈 in Pedala), ricalcolo se esci dal percorso, export GPX.

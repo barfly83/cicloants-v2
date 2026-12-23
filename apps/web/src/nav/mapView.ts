@@ -41,7 +41,8 @@ const STYLE_URLS: Record<MapTheme, string> = {
 const DEFAULT_CENTER: [number, number] = [12.482, 41.894]; // Roma
 
 /** Sopra questo zoom si mostrano le celle di dettaglio (res 12), sotto quelle aggregate (res 10). */
-export const FINE_PHEROMONE_MIN_ZOOM = 13;
+/** Sotto questo zoom esagoni aggregati, da qui in su le celle vere: Pianifica si apre a zoom 15 (o 14), con gli esagoni. */
+export const FINE_PHEROMONE_MIN_ZOOM = 15.5;
 
 /** Scala colori feromoni (stessa della v1): azzurro → verde → arancio → rosso. */
 export const PHEROMONE_COLOR_STOPS: Array<[number, string]> = [
@@ -266,8 +267,8 @@ export class BikeMapView {
       );
     }
 
-    // Feromoni aggregati (vista da lontano, sotto zoom 13): esagoni H3 res 10 con bordi netti.
-    // Da vicino (dallo zoom 13) li sostituiscono le celle vere, così non si confondono con le strade.
+    // Feromoni aggregati (vista da lontano, sotto zoom 15,5, compresa l'apertura di Pianifica): esagoni H3
+    // res 10 con bordi netti. Da vicino li sostituiscono le celle vere, così non si confondono con le strade.
     this.map.addSource('pheromones-coarse', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
