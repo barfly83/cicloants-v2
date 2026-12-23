@@ -295,7 +295,7 @@ export class BikeMapView {
     );
 
     // Feromoni di dettaglio: celle res 12 (~11 m) disegnate come dischi sovrapposti, che formano
-    // un "nastro" colorato lungo il passaggio reale dellɜ ciclistɜ (marciapiedi e scorciatoie compresi).
+    // una fila di puntini colorati lungo il passaggio reale dellɜ ciclistɜ (marciapiedi e scorciatoie compresi).
     this.map.addSource('pheromones-fine', {
       type: 'geojson',
       data: { type: 'FeatureCollection', features: [] },
@@ -308,9 +308,10 @@ export class BikeMapView {
         layout: { 'circle-sort-key': ['get', 'intensity'] },
         paint: {
           'circle-color': colorRamp,
-          // Raggio ≈ 13 m al suolo, così celle vicine (centri a ~19 m, ammorbiditi) si fondono in un nastro.
+          // Stessa misura delle gocce del verso (raggio ≈ 5 m al suolo da vicino): una fila di puntini
+          // distinti lungo il passaggio. Da lontano almeno 2 px, per restare visibili.
           // MapLibre usa tile da 512 px: m/px = 78271 · cos(lat) / 2^zoom (≈ 0.89 m/px a z16, lat 42°).
-          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.8, 13, 2.8, 14, 4.2, 16, 15, 20, 240],
+          'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 12, 1.6, 13, 2, 14, 2.5, 16, 6, 20, 96],
           // Contorni netti (niente sfocatura): si leggono meglio, soprattutto in sella
           'circle-opacity': ['interpolate', ['linear'], ['get', 'intensity'], 0, 0.8, 1, 0.95],
           'circle-blur': 0,
@@ -330,9 +331,8 @@ export class BikeMapView {
         filter: ['has', 'bearing'],
         layout: {
           'icon-image': 'phero-drop',
-          // 40% del raggio dei pallini tondi (raggio dell'immagine: 16 px): gocce piccole e separate, una
-          // fila che indica il verso. Della stessa misura si coprirebbero e la punta non si vedrebbe.
-          'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.045, 13, 0.07, 14, 0.105, 16, 0.375, 20, 6],
+          // Stesso raggio dei pallini tondi (raggio dell'immagine: 16 px = icon-size 1)
+          'icon-size': ['interpolate', ['exponential', 2], ['zoom'], 12, 0.1, 13, 0.125, 14, 0.15625, 16, 0.375, 20, 6],
           'icon-rotate': ['get', 'bearing'],
           'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map',
@@ -506,7 +506,7 @@ export class BikeMapView {
     this.map.easeTo({ center: [pos.lng, pos.lat], zoom, duration: 500 });
   }
 
-  /** Mostra le celle feromone: res 12 come nastro di dettaglio, res più bassa come esagoni aggregati. */
+  /** Mostra le celle feromone: res 12 come puntini di dettaglio, res più bassa come esagoni aggregati. */
   setPheromones(cells: PheromoneCell[]): void {
     this.pendingCells = cells;
     if (!this.ready) return;
