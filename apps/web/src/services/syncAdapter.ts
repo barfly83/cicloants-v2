@@ -56,6 +56,8 @@ export interface Leaderboard {
   me: { km: number; rides: number; cells: number; pioneerCells: number; rank: number } | null;
   /** Pedalata più lunga, più veloce (media), più uscite (server aggiornati). */
   boards?: { longest: BoardEntry[]; fastest: BoardEntry[]; rides: BoardEntry[] };
+  /** Quante formiche: profili, chi ha depositato, attive nel mese e oggi. */
+  colony?: { ants: number; depositors: number; activeMonth: number; activeToday: number };
 }
 
 /** Dati dell'uscita per le classifiche: codice casuale, tempo in movimento e distanza del telefono. */

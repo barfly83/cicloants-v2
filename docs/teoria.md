@@ -102,7 +102,7 @@ Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ po
 ## La mappa
 
 - **Da vicino** (zoom alto) vedi le singole celle da 11 m: formano un nastro colorato che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa.
-- **Da lontano** le celle diventano una sfumatura colorata: dice a colpo d'occhio dove si pedala di più, senza fingere di sapere su quale strada esatta. Avvicinandoti (zoom 13, un quartiere sullo schermo) compaiono le celle vere.
+- **Da lontano** le celle sono sommate in esagoni di circa 150 m, per vedere a colpo d'occhio le zone più battute. Avvicinandoti (zoom 13, un quartiere sullo schermo) compaiono le celle vere.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
 La scala dei feromoni è la stessa della prima versione:

@@ -1315,3 +1315,37 @@ details.more > * + * { margin-top: 8px; }
 .lb-title { margin: 16px 0 6px; font-size: 13px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .lb-title:first-child { margin-top: 4px; }
 .lb-board .lb-rank { min-width: 26px; text-align: center; }
+
+/* Calcolo percorso in corso */
+.btn-primary.is-busy { opacity: 0.75; cursor: progress; }
+.btn-primary.is-busy::before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  vertical-align: -2px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Tappe: ordine con frecce */
+.via-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.via-order { display: inline-flex; gap: 4px; }
+.btn-mini {
+  width: 28px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  font-weight: 800;
+  cursor: pointer;
+}
+.btn-mini:disabled { opacity: 0.35; cursor: default; }
+
+.colony-count { margin: 8px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--primary-soft); color: var(--ink); font-size: 13px; }
+.colony-count.hidden { display: none; }

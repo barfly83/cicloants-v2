@@ -660,7 +660,12 @@ export class AppController {
       .map(
         (v, i) => `
       <div class="field via-field">
-        <span>Tappa ${i + 1}</span>
+        <span class="via-head">Tappa ${i + 1}
+          <span class="via-order">
+            <button id="btn-via-up-${i}" class="btn-mini" ${i === 0 ? 'disabled' : ''} title="Sposta prima" aria-label="Sposta la tappa ${i + 1} prima">↑</button>
+            <button id="btn-via-down-${i}" class="btn-mini" ${i === this.vias.length - 1 ? 'disabled' : ''} title="Sposta dopo" aria-label="Sposta la tappa ${i + 1} dopo">↓</button>
+          </span>
+        </span>
         <div class="search-row">
           <input id="inp-via-${i}" type="search" enterkeyhint="search" placeholder="Cerca indirizzo" value="${escapeAttr(v.label)}" />
           <button id="btn-pick-via-${i}" class="btn-secondary" title="Scegli sulla mappa">🗺️</button>
@@ -758,6 +763,17 @@ export class AppController {
         this.toast(`Tocca la mappa per scegliere la tappa ${i + 1}.`);
         this.setSheetSize('peek');
       });
+      const move = (to: number) => {
+        if (to < 0 || to >= this.vias.length) return;
+        [this.vias[i], this.vias[to]] = [this.vias[to], this.vias[i]];
+        this.routes = [];
+        this.selectedRoute = null;
+        this.mapView.setRoute(null);
+        this.updatePlanMarkers();
+        this.renderSheetContent();
+      };
+      document.getElementById(`btn-via-up-${i}`)!.addEventListener('click', () => move(i - 1));
+      document.getElementById(`btn-via-down-${i}`)!.addEventListener('click', () => move(i + 1));
       document.getElementById(`btn-del-via-${i}`)!.addEventListener('click', () => {
         this.vias.splice(i, 1);
         if (typeof this.pickingEndpoint === 'number') this.pickingEndpoint = this.endPoint ? 'start' : 'end';
@@ -765,6 +781,13 @@ export class AppController {
         this.renderSheetContent();
       });
     });
+
+    // Il campo toccato decide cosa imposta il prossimo tocco sulla mappa (A, B o una tappa)
+    document.getElementById('inp-start')!.addEventListener('focus', () => (this.pickingEndpoint = 'start'));
+    document.getElementById('inp-end')!.addEventListener('focus', () => (this.pickingEndpoint = 'end'));
+    this.vias.forEach((_, i) =>
+      document.getElementById(`inp-via-${i}`)!.addEventListener('focus', () => (this.pickingEndpoint = i))
+    );
 
     document.getElementById('btn-swap')!.addEventListener('click', () => {
       [this.startPoint, this.endPoint] = [this.endPoint, this.startPoint];
@@ -810,6 +833,7 @@ export class AppController {
 
     document.getElementById('btn-calc-route')!.addEventListener('click', () => void this.calculateRoutes());
     this.renderRoutesList();
+    this.updateCalcButton();
   }
 
   private renderRoutesList(): void {
@@ -866,12 +890,18 @@ export class AppController {
     );
   }
 
+  private calculating = false;
+
   private async calculateRoutes(): Promise<void> {
     if (!this.startPoint || !this.endPoint) {
       this.toast('Imposta prima Partenza (A) e Destinazione (B).');
       return;
     }
-    this.toast('Calcolo percorsi ciclabili con BRouter...');
+    if (this.calculating) return;
+    // Il calcolo dura qualche secondo (BRouter + scia della colonia): il pulsante lo dice, così non
+    // sembra che il primo tocco non abbia funzionato
+    this.calculating = true;
+    this.updateCalcButton();
     try {
       const vias = this.vias.map((v) => v.point).filter((p): p is LatLng => p !== null);
       const routes = await this.planWithColony([this.startPoint, ...vias, this.endPoint]);
@@ -882,7 +912,18 @@ export class AppController {
       this.renderRoutesList();
     } catch (err) {
       this.toast(err instanceof Error ? err.message : 'Errore nel calcolo del percorso');
+    } finally {
+      this.calculating = false;
+      this.updateCalcButton();
     }
+  }
+
+  private updateCalcButton(): void {
+    const btn = document.getElementById('btn-calc-route') as HTMLButtonElement | null;
+    if (!btn) return;
+    btn.disabled = this.calculating;
+    btn.classList.toggle('is-busy', this.calculating);
+    btn.textContent = this.calculating ? 'Calcolo in corso…' : 'Calcola percorso';
   }
 
   /**
@@ -1363,6 +1404,7 @@ export class AppController {
             <button class="chip ${this.leaderboardPeriod === 'day' ? 'active' : ''}" data-period="day">Oggi</button>
           </div>
         </div>
+        <div id="colony-count" class="colony-count hidden"></div>
         <div id="leaderboard-box" class="hint">Caricamento…</div>
       </div>
       <div class="card">
@@ -1401,6 +1443,12 @@ export class AppController {
       if (this.activeTab !== 'colony') return;
       box.classList.remove('hint');
       box.innerHTML = renderLeaderboard(lb);
+      const c = (all ?? lb).colony ?? lb.colony;
+      const countEl = body.querySelector('#colony-count') as HTMLElement | null;
+      if (c && countEl) {
+        countEl.innerHTML = `🐜 La colonia conta <strong>${c.ants}</strong> ${c.ants === 1 ? 'formica' : 'formiche'}: <strong>${c.depositors}</strong> hanno già lasciato feromoni, <strong>${c.activeMonth}</strong> questo mese, <strong>${c.activeToday}</strong> oggi.`;
+        countEl.classList.remove('hidden');
+      }
       const me = (all ?? lb).me;
       if (me) {
         this.myServerStats = me;

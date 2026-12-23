@@ -547,6 +547,15 @@ export default {
           board('best_speed_kmh'),
           board('rides'),
         ]);
+        // Quante formiche ha la colonia (solo conteggi, nessun dato personale)
+        const colony = await env.DB.prepare(
+          `SELECT (SELECT count(*) FROM anon_identities WHERE banned_at IS NULL) AS ants,
+                  (SELECT count(*) FROM rider_stats WHERE period = 'all') AS depositors,
+                  (SELECT count(*) FROM rider_stats WHERE period = ?) AS activeMonth,
+                  (SELECT count(*) FROM rider_stats WHERE period = ?) AS activeToday`
+        )
+          .bind(monthKey(Date.now()), dayKey(Date.now()))
+          .first<{ ants: number; depositors: number; activeMonth: number; activeToday: number }>();
 
         return json(
           {
@@ -554,6 +563,7 @@ export default {
             riders: (rows.results || []).map(({ id, ...r }) => ({ ...r, isMe: session?.sub === id })),
             me,
             boards: { longest, fastest, rides: mostRides },
+            colony,
           },
           env
         );
