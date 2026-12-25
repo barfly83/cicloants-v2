@@ -14,6 +14,15 @@ const ROUTE_TIMEOUT_MS = 20000; // BRouter su un viaggio lungo può metterci par
 /** Il servizio esterno non ha risposto in tempo. */
 export class ServiceTimeoutError extends Error {}
 
+/**
+ * BRouter (server pubblico gratuito) ha interrotto il calcolo: lo fa con i tratti lunghi
+ * (oltre 80–100 km in linea d'aria) o quando è molto carico ("thread-priority-watchdog").
+ */
+export class RouteRejectedError extends Error {}
+
+/** Sopra questa distanza in linea d'aria (somma dei tratti) un rifiuto di BRouter è dovuto alla lunghezza. */
+const LONG_TRIP_M = 60_000;
+
 async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
@@ -200,7 +209,11 @@ async function fetchBrouterProfile(
   const url = `${BROUTER_BASE}?lonlats=${encodeURIComponent(lonlats)}&profile=${profile}&alternativeidx=0&format=geojson`;
 
   const res = await fetchWithTimeout(url, ROUTE_TIMEOUT_MS);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    if (/watchdog|killed/i.test(text)) throw new RouteRejectedError(text.slice(0, 120));
+    return null;
+  }
 
   const geojson = (await res.json()) as {
     features?: Array<{
@@ -264,9 +277,18 @@ export async function planBikeRoutes(points: LatLng[]): Promise<PlannedRoute[]> 
 
   const routes = Array.from(unique.values());
   if (routes.length === 0) {
-    const timedOut = jobs.some((j) => j.status === 'rejected' && j.reason instanceof ServiceTimeoutError);
+    const failed = (cls: new (message?: string) => Error) => jobs.some((j) => j.status === 'rejected' && j.reason instanceof cls);
+    let tripM = 0;
+    for (let i = 1; i < points.length; i++) tripM += haversineM(points[i - 1], points[i]);
+    if (failed(RouteRejectedError)) {
+      throw new Error(
+        tripM > LONG_TRIP_M
+          ? 'Il servizio gratuito che calcola i percorsi non accetta tratti così lunghi (oltre 80 km circa in linea d’aria): aggiungi una tappa a metà strada.'
+          : 'Il servizio gratuito che calcola i percorsi è molto carico in questo momento: riprova tra poco.'
+      );
+    }
     throw new Error(
-      timedOut
+      failed(ServiceTimeoutError)
         ? 'Il servizio dei percorsi (BRouter) non risponde: riprova tra poco.'
         : 'Impossibile calcolare percorsi in questo momento (controlla la connessione)'
     );
