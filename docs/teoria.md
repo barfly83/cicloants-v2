@@ -111,7 +111,7 @@ Il percorso calcolato corre sulla mezzeria della strada, mentre lɜ ciclistɜ po
 
 - **Da vicino** (zoom alto) vedi le singole celle da 11 m: una fila di puntini colorati che segue esattamente dove sono passatɜ lɜ ciclistɜ, comprese le scorciatoie che non sono sulla mappa. Le celle pedalate quasi solo in un verso sono **pallini con la punta**, che indica il verso; quelle a doppio senso restano tonde.
 - **Da lontano** le celle sono sommate in esagoni di circa 150 m, per vedere a colpo d'occhio le zone più battute. Avvicinandoti oltre la vista con cui si apre la mappa (poche strade sullo schermo) compaiono le celle vere.
-- **Molto da lontano** (una regione o l'Italia intera) la mappa mostra le **zone mappate**: esagoni grandi, da circa 3, 8 o 22 km a seconda dello zoom, colorati con la stessa scala. Servono a vedere subito in quali città e zone la comunità pedala già. Il riassunto si aggiorna ogni 10 minuti.
+- **Molto da lontano** (una regione o l'Italia intera) la mappa mostra le **zone mappate**: esagoni grandi, da circa 3, 8 o 22 km a seconda dello zoom, colorati con la stessa scala. Servono a vedere subito in quali città e zone la comunità pedala già. Il riassunto si aggiorna ogni ora.
 - In **viola** sono disegnate le **piste ciclabili ufficiali** di OpenStreetMap (strade `highway=cycleway` o con `bicycle=designated`). Le corsie dipinte sulla carreggiata, purtroppo, non sono incluse nelle tile della mappa.
 
 La scala dei feromoni va dall'azzurro al rosso, senza verde, così si legge anche con il daltonismo rosso-verde:

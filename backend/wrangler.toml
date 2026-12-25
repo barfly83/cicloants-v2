@@ -16,3 +16,7 @@ binding = "DB"
 database_name = "cicloants-db"
 database_id = "6925399c-cf7b-47e6-b1a5-10a9b40cb5f9"
 migrations_dir = "migrations"
+
+# Operazione oraria: pulizie del database e vista da lontano (vedi src/maintenance.ts)
+[triggers]
+crons = ["7 * * * *"]

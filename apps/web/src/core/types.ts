@@ -97,6 +97,8 @@ export interface PheromoneCell {
    * la cella vale in entrambi i versi.
    */
   dirs?: number[];
+  /** Solo nella memoria del telefono: ultima volta che la cella è stata scaricata o depositata. */
+  seenAt?: number;
 }
 
 export interface RouteStep {

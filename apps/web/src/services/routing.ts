@@ -7,6 +7,26 @@ const PHOTON_BASE = 'https://photon.komoot.io/api/';
 
 const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org/search';
 
+/** Tempi massimi: con rete debole o un servizio che non risponde, meglio un messaggio che un'attesa infinita. */
+const SEARCH_TIMEOUT_MS = 8000;
+const ROUTE_TIMEOUT_MS = 20000; // BRouter su un viaggio lungo può metterci parecchi secondi
+
+/** Il servizio esterno non ha risposto in tempo. */
+export class ServiceTimeoutError extends Error {}
+
+async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { signal: ctrl.signal });
+  } catch (err) {
+    if (ctrl.signal.aborted) throw new ServiceTimeoutError('timeout');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Ricerca indirizzi: Photon (OSM, nessuna chiave) con riserva Nominatim.
  * Photon accetta solo lang = default|de|en|fr: "default" restituisce i nomi locali (italiani in Italia).
@@ -31,7 +51,7 @@ async function searchPhoton(q: string, bias?: LatLng): Promise<GeocodeResult[]> 
     params.set('lon', bias.lng.toFixed(4));
   }
 
-  const res = await fetch(`${PHOTON_BASE}?${params.toString()}`);
+  const res = await fetchWithTimeout(`${PHOTON_BASE}?${params.toString()}`, SEARCH_TIMEOUT_MS);
   if (!res.ok) throw new Error(`Photon ${res.status}`);
 
   const json = (await res.json()) as {
@@ -69,7 +89,7 @@ async function searchNominatim(q: string, bias?: LatLng): Promise<GeocodeResult[
     const d = 0.3;
     params.set('viewbox', `${bias.lng - d},${bias.lat + d},${bias.lng + d},${bias.lat - d}`);
   }
-  const res = await fetch(`${NOMINATIM_BASE}?${params.toString()}`);
+  const res = await fetchWithTimeout(`${NOMINATIM_BASE}?${params.toString()}`, SEARCH_TIMEOUT_MS);
   if (!res.ok) throw new Error(`Ricerca indirizzi non disponibile (${res.status})`);
   const rows = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
   return dedupeResults(
@@ -179,7 +199,7 @@ async function fetchBrouterProfile(
   const lonlats = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join('|');
   const url = `${BROUTER_BASE}?lonlats=${encodeURIComponent(lonlats)}&profile=${profile}&alternativeidx=0&format=geojson`;
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url, ROUTE_TIMEOUT_MS);
   if (!res.ok) return null;
 
   const geojson = (await res.json()) as {
@@ -244,7 +264,12 @@ export async function planBikeRoutes(points: LatLng[]): Promise<PlannedRoute[]> 
 
   const routes = Array.from(unique.values());
   if (routes.length === 0) {
-    throw new Error('Impossibile calcolare percorsi in questo momento (controlla la connessione)');
+    const timedOut = jobs.some((j) => j.status === 'rejected' && j.reason instanceof ServiceTimeoutError);
+    throw new Error(
+      timedOut
+        ? 'Il servizio dei percorsi (BRouter) non risponde: riprova tra poco.'
+        : 'Impossibile calcolare percorsi in questo momento (controlla la connessione)'
+    );
   }
 
   return routes;

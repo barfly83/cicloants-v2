@@ -170,7 +170,8 @@ export const localStore = {
     return new Promise((resolve, reject) => {
       const tx = db.transaction('pheromones', 'readwrite');
       const store = tx.objectStore('pheromones');
-      for (const c of cells) store.put(c);
+      const now = Date.now();
+      for (const c of cells) store.put({ ...c, seenAt: now });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -188,14 +189,59 @@ export const localStore = {
           const prev = req.result as PheromoneCell | undefined;
           store.put(
             prev
-              ? { ...prev, weight: prev.weight + quality, reportsCount: prev.reportsCount + 1, updatedAt: now }
-              : { h3, weight: quality, reportsCount: 1, updatedAt: now }
+              ? { ...prev, weight: prev.weight + quality, reportsCount: prev.reportsCount + 1, updatedAt: now, seenAt: now }
+              : { h3, weight: quality, reportsCount: 1, updatedAt: now, seenAt: now }
           );
         };
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+  },
+  /**
+   * Tiene leggera la memoria dei feromoni sul telefono (solo con il server: lì c'è l'originale).
+   * Toglie le celle non viste da `maxAgeMs` e, se sono ancora troppe, le meno recenti.
+   * Restituisce quante ne ha tolte.
+   */
+  async prunePheromoneCells(maxAgeMs = 30 * 86_400_000, maxCells = 20_000): Promise<number> {
+    const db = await openDb();
+    const now = Date.now();
+    const kept: Array<{ h3: string; seenAt: number }> = [];
+    let removed = 0;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('pheromones', 'readwrite');
+      const req = tx.objectStore('pheromones').openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const cell = cursor.value as PheromoneCell;
+        if (cell.seenAt === undefined) {
+          // Celle salvate prima di questa versione: si contano da oggi
+          cursor.update({ ...cell, seenAt: now });
+          kept.push({ h3: cell.h3, seenAt: now });
+        } else if (now - cell.seenAt > maxAgeMs) {
+          cursor.delete();
+          removed++;
+        } else {
+          kept.push({ h3: cell.h3, seenAt: cell.seenAt });
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    if (kept.length > maxCells) {
+      const oldest = kept.sort((a, b) => a.seenAt - b.seenAt).slice(0, kept.length - maxCells);
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('pheromones', 'readwrite');
+        const store = tx.objectStore('pheromones');
+        for (const c of oldest) store.delete(c.h3);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      removed += oldest.length;
+    }
+    return removed;
   },
   async clearPheromoneCells(): Promise<void> {
     const db = await openDb();

@@ -9,7 +9,8 @@ import { cellToLatLng, cellToParent, getResolution, isValidCell } from 'h3-js';
 import { VALID_CATEGORIES, type Env, type PoiCategory } from './types';
 import { plausibleRideSpeedKmh } from './stats';
 import { DIR_COLUMNS, eachDir, readMasks, withDirection } from './directions';
-import { OVERVIEW_MAX_AGE_MS, buildOverview } from './overview';
+import { OVERVIEW_MAX_AGE_MS, refreshOverview } from './overview';
+import { runMaintenance } from './maintenance';
 import { DAILY_CONTACT_GLOBAL, DAILY_CONTACT_PER_NET, checkContact, sendContactIssue } from './contact';
 import { COARSE_TILE_PER_DEG, FINE_TILE_PER_DEG, coarseTile, fineTile, tilesInBBox } from './tiles';
 import {
@@ -114,8 +115,7 @@ async function checkRateLimit(
   const bucketKey = `${key}:${hourBucket}`;
   const expiresAt = (hourBucket + 2) * 3_600_000;
 
-  // Pulizia opportunistica leggera dei bucket scaduti (non blocca in caso di errore)
-  await db.prepare('DELETE FROM rate_limits WHERE expires_at < ?').bind(now).run().catch(() => {});
+  // I contatori scaduti li cancella l'operazione oraria (maintenance.ts), non ogni richiesta
 
   const row = await db
     .prepare('SELECT count FROM rate_limits WHERE bucket_key = ?')
@@ -197,7 +197,6 @@ export default {
         if (!allowed) return json({ error: 'Troppi tentativi di autenticazione, riprova più tardi' }, env, 429);
 
         const now = Date.now();
-        await env.DB.prepare('DELETE FROM auth_nonces WHERE expires_at < ?').bind(now).run().catch(() => {});
 
         const safeAlias = (String(body.alias || '').trim() || `Formica-${pubHash.slice(0, 4)}`).slice(0, 24);
         const safeJwk = JSON.stringify({
@@ -290,24 +289,16 @@ export default {
 
       // 3) Lettura celle feromoni per zona (pubblica, nessuna traccia grezza)
       //    ?s&w&n&e = bbox, ?res=12 dettaglio | 10 aggregato. I pesi restituiti sono già "attuali".
-      // Vista da lontano: tutta la mappa in esagoni grandi (res 4–6), ricalcolata al massimo ogni 10 minuti
+      // Vista da lontano: tutta la mappa in esagoni grandi (res 4–6). Il riassunto lo aggiorna
+      // l'operazione oraria (vedi maintenance.ts); qui lo si ricalcola solo se manca o è troppo vecchio.
       if (path === '/api/pheromones/overview' && request.method === 'GET') {
         const now = Date.now();
         const cached = await env.DB.prepare('SELECT data, updated_at FROM overview_cache WHERE id = 1').first<{
           data: string;
           updated_at: number;
         }>();
-        let data = cached && now - cached.updated_at < OVERVIEW_MAX_AGE_MS ? cached.data : null;
-        if (!data) {
-          const rows = await env.DB.prepare('SELECT h3, weight FROM pheromone_coarse').all<{ h3: string; weight: number }>();
-          data = JSON.stringify({ updatedAt: now, cells: buildOverview(rows.results ?? []) });
-          await env.DB.prepare(
-            `INSERT INTO overview_cache (id, data, updated_at) VALUES (1, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
-          )
-            .bind(data, now)
-            .run();
-        }
+        const data =
+          cached && now - cached.updated_at < OVERVIEW_MAX_AGE_MS ? cached.data : await refreshOverview(env.DB, now);
         return new Response(data, {
           headers: { ...baseHeaders(env), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=600' },
         });
@@ -521,13 +512,6 @@ export default {
         )
           .bind(session.sub, km, rides, validCells.length, pioneer, now, monthKey(now), dayKey(now))
           .run();
-        // Classifica giornaliera: le righe dei giorni passati non servono più (si tiene ieri)
-        if (firstChunk) {
-          await env.DB.prepare("DELETE FROM rider_stats WHERE length(period) = 10 AND period < ?")
-            .bind(dayKey(now - 2 * 86_400_000))
-            .run()
-            .catch(() => {});
-        }
 
         // Anti-abuso 3: registro dei depositi per 30 giorni (solo per poter annullare i feromoni
         // di un profilo bloccato); le righe più vecchie si cancellano qui.
@@ -572,10 +556,6 @@ export default {
         )
           .bind(rideKm, rideSpeed, session.sub, monthKey(now), dayKey(now))
           .run();
-        await env.DB.prepare('DELETE FROM deposit_log WHERE created_at < ?')
-          .bind(now - DEPOSIT_LOG_DAYS * 86_400_000)
-          .run()
-          .catch(() => {});
 
         return json({ accepted: validCells.length, pioneer }, env, 201);
       }
@@ -939,6 +919,8 @@ export default {
               .bind(FINE_RES, JSON.stringify([...touchedTiles]), parents)
               .run();
           }
+          // La vista da lontano va rifatta: la ricalcola la prossima richiesta
+          await env.DB.prepare('DELETE FROM overview_cache').run();
           const left = await env.DB.prepare('SELECT count(*) AS n FROM deposit_log WHERE public_key_hash = ?')
             .bind(hash)
             .first<{ n: number }>();
@@ -978,5 +960,10 @@ export default {
         500
       );
     }
+  },
+
+  /** Operazione oraria (wrangler.toml [triggers]): pulizie e vista da lontano, fuori dalle richieste. */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(runMaintenance(env));
   },
 };

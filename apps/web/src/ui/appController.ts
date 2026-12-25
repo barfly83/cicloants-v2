@@ -35,7 +35,7 @@ import {
   loadOrCreateIdentity,
 } from '../services/identity';
 import { FALLBACK_STATIONS, RadioEngine } from '../services/radio';
-import { planBikeRoutes, planColonyRoute, searchPlace } from '../services/routing';
+import { ServiceTimeoutError, planBikeRoutes, planColonyRoute, searchPlace } from '../services/routing';
 import { contraflowMeters } from '../core/contraflow';
 import { fetchOnewaysAlong } from '../services/oneway';
 import { colonyPlan, type ColonyLeg } from '../core/corridor';
@@ -166,6 +166,11 @@ export class AppController {
     }
     this.identity = await loadOrCreateIdentity();
     this.sync = createSyncAdapter(this.settings.apiBaseUrl, async () => this.identity);
+    // Memoria dei feromoni sul telefono: via le celle non viste da 30 giorni (l'originale è sul server).
+    // Senza server quella memoria è l'unica copia, e non si tocca.
+    if (this.sync.mode === 'remote') {
+      window.setTimeout(() => void localStore.prunePheromoneCells().catch(() => {}), 15_000);
+    }
     this.drafts = await localStore.getAllPoiDrafts();
     this.rides = await localStore.getAllRides();
 
@@ -772,7 +777,13 @@ export class AppController {
           }
           sug.classList.remove('hidden');
         } catch (err) {
-          this.toast(err instanceof Error ? err.message : 'Errore nella ricerca indirizzi');
+          this.toast(
+            err instanceof ServiceTimeoutError
+              ? 'La ricerca indirizzi non risponde: riprova tra poco o tocca la mappa.'
+              : err instanceof Error
+                ? err.message
+                : 'Errore nella ricerca indirizzi'
+          );
         }
       };
       document.getElementById(`btn-search-${key}`)!.addEventListener('click', () => void run());
@@ -1045,7 +1056,7 @@ export class AppController {
 
   private async loadPheromonesFor(vp: MapViewport, force = false): Promise<void> {
     if (vp.zoom < 9) {
-      // Da lontano: le zone già mappate in esagoni grandi (riassunto di tutta la mappa, ogni 10 minuti)
+      // Da lontano: le zone già mappate in esagoni grandi (riassunto di tutta la mappa, aggiornato ogni ora)
       this.lastPheroFetch = null;
       try {
         if (!this.overview || Date.now() - this.overview.at > 10 * 60_000) {

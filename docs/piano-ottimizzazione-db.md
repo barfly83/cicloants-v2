@@ -64,6 +64,12 @@ CREATE INDEX idx_coarse_tile ON pheromone_coarse(tile);
 - Il client chiede i feromoni per riquadri fissi (allineati alla griglia `tile`) invece che per bbox arbitrari.
 - Il Worker mette in cache ogni riquadro con la Cache API per 60–120 s.
 - Chi guarda la stessa zona entro quel tempo non costa nessuna lettura.
+- ⚠️ La Cache API non funziona sugli indirizzi `*.workers.dev` (documentazione Cloudflare): questo passo richiede prima un dominio proprio.
+
+### 5. Pulizie e vista da lontano fuori dalle richieste (fatto, 25/12/2026)
+
+- Un Cron Trigger orario (`src/maintenance.ts`, `[triggers]` in `wrangler.toml`) cancella contatori anti-abuso e codici di accesso scaduti, il registro dei depositi oltre 30 giorni e la classifica giornaliera più vecchia di ieri. Prima lo faceva ogni richiesta.
+- Lo stesso cron ricalcola il riassunto della vista da lontano (`overview_cache`), solo se da allora sono arrivati depositi: una lettura di `pheromone_coarse` all'ora al massimo, invece che ogni 10 minuti.
 
 ## Stima
 
